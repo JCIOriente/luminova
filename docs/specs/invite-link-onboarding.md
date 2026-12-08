@@ -759,8 +759,14 @@ carry claims the member doc does not explain — an orphaned Admin claim, or cla
 cargo was removed (`syncMemberClaims` does not recompute on cargo removal until the next member
 write; see board-seat-delegation operator note 4). So the recovery branch adds
 `accountIsPrivileged(user)`: refuse when `user.customClaims.roles` contains anything beyond
-`Member` / `Scanner`, or when `user.customClaims.perms` is non-empty. New tag
-`privileged-account-requires-admin`.
+`Member` / `Scanner`, or when `user.customClaims.perms` holds a perm beyond the ordinary set. New
+tag `privileged-account-requires-admin`.
+
+**The ordinary perm set** (`readOrdinaryPerms`). `syncMemberClaims` mints the `Member` role's perms
+onto every provisioned account, so their presence cannot mean privilege. `Member` is resolved from
+the live role doc, as claims-sync resolves it: every member holds those perms, the delegate
+included. `Scanner` perms count only for an account with that role, and come from the seed snapshot,
+so a widened Scanner role makes its holders Admin-only.
 
 **Two constants, not one shared array.** It is tempting to reuse `adoptedClaims()`'s
 `Member`/`Scanner` allowlist, but the two answer different questions: `adoptedClaims` asks *which
@@ -782,7 +788,8 @@ claims would make D3 dead for exactly the membership it is meant to serve. The l
 | `undefined`, `{}`, `{ roles: [] }` | **no** | absent is a genuine empty — a legacy or brand-new account, ordinary by default |
 | `{ roles: ["Member"] }`, `{ roles: ["Member","Scanner"] }` | no | the allowlist |
 | `{ roles: ["Member","Admin"] }` | yes | a role beyond the allowlist |
-| `{ perms: ["update:Showcase"] }` | yes | any non-empty `perms` |
+| `{ roles: ["Member"], perms: [<Member role perms>] }` | no | what claims-sync mints for every member |
+| `{ perms: ["update:Showcase"] }` | yes | a perm beyond the ordinary set |
 | `{ perms: [] }`, `{ perms: undefined }` | no | genuine empty |
 | `{ roles: "Admin" }` (string), `{ perms: {} }` (non-array), any other unparseable shape | **yes** | malformed is fail-closed |
 
