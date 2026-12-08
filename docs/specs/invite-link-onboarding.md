@@ -496,8 +496,8 @@ snapshots `uid` and `email` at issue; redemption re-reads the live member doc an
 | the member became privileged since issue (see below) | `invite-member-now-privileged` |
 | the Auth account is `disabled` | `invite-account-disabled` |
 
-**The privilege guards must be RE-RUN at redemption, not only at issue.** This is the correction
-that keeps the D3 table below honest. Every guard in `issueMemberInvite` evaluates the authorization
+**The CEL / Admin guard must be RE-RUN at redemption, not only at issue.** This keeps the D3 table
+below honest. Every guard in `issueMemberInvite` evaluates the authorization
 question at the instant the link is minted — but the token is a bearer credential that stays valid
 for 48 hours. Without a re-check:
 
@@ -693,8 +693,8 @@ explicit six-key allowlist.
   `assignable-cargo-core.ts`, the beacon guard predicates are extracted into
   `apps/beacon/src/invite-guards.ts` with **type-only** cross-package imports (the rules-test package
   cannot resolve `@luminova/types` at runtime), and the test asserts
-  `clientOffersInvite ⟹ beaconGuardsAllow` over a fixture table — the same implication, not equality,
-  discipline that file documents.
+  that the client offers a delegate exactly what beacon allows over a fixture table of member-doc
+  shapes. The CEL / Admin rule itself is `@luminova/auth/invite-rule`, which both sides call.
 
 ---
 
@@ -879,9 +879,9 @@ the same policy the checklist renders.
 10. **An interrupted issue can strand a live link.** If the batch write is ever made non-atomic, a
     partial failure leaves a redeemable token that nothing can revoke (see Q2). If a member reports a
     link working that should have been replaced, escalate — do not simply re-issue.
-6. **A delegate cannot recover a privileged member.** If "Recuperar acceso" is refused with "solo un
-   administrador puede…", that member holds a cargo, direct grants, or a privileged claim. An Admin
-   must do it.
+6. **A delegate cannot recover the CEL or an Admin.** If "Recuperar acceso" is refused with "solo un
+   administrador puede…", the message says which: CEL, Admin, an unreadable cargo, or a login that
+   needs linking. An Admin must do it.
 7. **Recovery is recorded.** Every invite carries who issued it and when, and the profile page shows
    it. If a member reports an unexpected password change, that record is where to look.
 8. **A failed issue after account creation still escalates to an Admin.** Unchanged from
