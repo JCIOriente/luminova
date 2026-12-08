@@ -71,6 +71,8 @@ describe("readCargoIds", () => {
 });
 
 describe("accountIsPrivileged", () => {
+  const ORDINARY = { Member: ["read:Member"], Scanner: ["checkIn:Attendance"] };
+
   // The table that decides whether D3 works on day one. ABSENT is a genuine empty — the
   // entire pre-existing roster predates this feature, and failing closed on absent claims
   // would make D3 dead for exactly the membership it is meant to serve. MALFORMED is
@@ -84,14 +86,21 @@ describe("accountIsPrivileged", () => {
     ["empty perms", { perms: [] }],
     ["undefined perms", { perms: undefined }],
     ["allowlisted roles + empty perms", { roles: ["Member"], perms: [] }],
+    ["the perms of the Member role", { roles: ["Member"], perms: ["read:Member"] }],
+    ["a Scanner's own perms", { roles: ["Member", "Scanner"], perms: ["checkIn:Attendance"] }],
   ])("reads %s as ordinary", (_label, claims) => {
-    expect(accountIsPrivileged(claims)).toBe(false);
+    expect(accountIsPrivileged(claims, ORDINARY)).toBe(false);
   });
 
   it.each([
     ["a role beyond the allowlist", { roles: ["Member", "Admin"] }],
     ["Admin alone", { roles: ["Admin"] }],
-    ["any non-empty perms", { perms: ["update:Showcase"] }],
+    ["a perm beyond the Member role", { perms: ["read:Member", "update:Showcase"] }],
+    [
+      "a Scanner perm without the Scanner role",
+      { roles: ["Member"], perms: ["checkIn:Attendance"] },
+    ],
+    ["a non-string perm", { roles: ["Member"], perms: [7] }],
     ["roles as a string", { roles: "Admin" }],
     ["roles as an object", { roles: { 0: "Admin" } }],
     ["perms as an object", { perms: {} }],
@@ -103,7 +112,7 @@ describe("accountIsPrivileged", () => {
     ["an unknown claim key", { roles: ["Member"], scopes: ["billing"] }],
     ["an unknown key alone", { tenant: "x" }],
   ])("refuses %s", (_label, claims) => {
-    expect(accountIsPrivileged(claims)).toBe(true);
+    expect(accountIsPrivileged(claims, ORDINARY)).toBe(true);
   });
 });
 

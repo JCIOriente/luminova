@@ -42,8 +42,9 @@ export interface RolePermsDeps {
  *  budget — the memo is. The `.length ? … : []` short-circuits are preserved: an empty input
  *  must still skip its query outright (pinned by a test in this file's suite).
  *
- *  Two production callers inherit this: claims-sync/sync.ts (the onMemberWritten /
- *  onRoleWritten trigger) and set-user-roles.ts (the setUserRoles admin callable). */
+ *  Production callers: claims-sync/sync.ts (the onMemberWritten / onRoleWritten trigger),
+ *  set-user-roles.ts (the setUserRoles admin callable) and ordinary-perms.ts (the invite
+ *  guards). */
 export async function resolveMemberPerms(
   deps: RolePermsDeps,
   builtInRoleNames: Role[],

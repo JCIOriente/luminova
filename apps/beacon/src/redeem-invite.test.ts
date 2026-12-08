@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Role } from "@luminova/auth/roles";
+import { BUILT_IN_ROLE_PERMS } from "@luminova/types/role-definition";
 import { hashInviteToken } from "./invite-token.js";
 import {
   describeInviteFor,
@@ -83,6 +84,10 @@ function fakeDeps(opts: {
         : opts.member,
     getUserByUid: async () => (opts.user === undefined ? { uid: "u1" } : opts.user),
     getPositionGrants: async (cargoId) => opts.positions?.[cargoId] ?? null,
+    getOrdinaryPerms: async () => ({
+      Member: BUILT_IN_ROLE_PERMS.Member,
+      Scanner: BUILT_IN_ROLE_PERMS.Scanner,
+    }),
     claimInvite: async (hash) => {
       calls.claims.push(hash);
       if (opts.claimLosesWith) return { claimed: false, status: opts.claimLosesWith };
