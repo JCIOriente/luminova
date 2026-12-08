@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Role } from "@luminova/auth/roles";
-import { BUILT_IN_ROLE_PERMS } from "@luminova/types/role-definition";
 import { hashInviteToken } from "./invite-token.js";
 import {
   describeInviteFor,
@@ -83,11 +82,11 @@ function fakeDeps(opts: {
         ? { name: "Ana Pérez", email: "ana@jci.bo", active: true, uid: "u1" }
         : opts.member,
     getUserByUid: async () => (opts.user === undefined ? { uid: "u1" } : opts.user),
-    getPositionGrants: async (cargoId) => opts.positions?.[cargoId] ?? null,
-    getOrdinaryPerms: async () => ({
-      Member: BUILT_IN_ROLE_PERMS.Member,
-      Scanner: BUILT_IN_ROLE_PERMS.Scanner,
-    }),
+    getCargo: async (cargoId) => {
+      const grants = opts.positions?.[cargoId];
+      return grants ? { category: "JDL", grants } : null;
+    },
+    getEffectivePerms: async (_roles, _roleIds, overrides) => overrides.grant,
     claimInvite: async (hash) => {
       calls.claims.push(hash);
       if (opts.claimLosesWith) return { claimed: false, status: opts.claimLosesWith };
@@ -251,7 +250,7 @@ describe("redeemInviteFor — the privilege guards RE-RUN at redemption", () => 
   // as Tesorero. The same shape works on an initial invite.
   const delegateIssued = inviteDoc({ issuedByAdmin: false });
 
-  it("refuses a member who gained a POWER CARGO after the link was minted", async () => {
+  it("refuses a member who gained an ADMIN CARGO after the link was minted", async () => {
     const { deps, calls } = fakeDeps({
       invite: delegateIssued,
       member: {
@@ -261,7 +260,7 @@ describe("redeemInviteFor — the privilege guards RE-RUN at redemption", () => 
         uid: "u1",
         positions: { "2026": { cargoId: "tesorero" } },
       },
-      positions: { tesorero: ["Treasury"] },
+      positions: { tesorero: ["Admin"] },
     });
     expect(await reasonOf(redeemInviteFor(deps, { token: TOKEN, password: GOOD_PASSWORD }))).toBe(
       "invite-member-now-privileged",
@@ -269,10 +268,16 @@ describe("redeemInviteFor — the privilege guards RE-RUN at redemption", () => 
     expect(calls.setPassword).toEqual([]);
   });
 
-  it("refuses a member who gained DIRECT GRANTS after the link was minted", async () => {
+  it("refuses a member who gained an ADMIN OVERRIDE after the link was minted", async () => {
     const { deps } = fakeDeps({
       invite: delegateIssued,
-      member: { name: "Ana", email: "ana@jci.bo", active: true, uid: "u1", roleIds: ["r1"] },
+      member: {
+        name: "Ana",
+        email: "ana@jci.bo",
+        active: true,
+        uid: "u1",
+        permissionOverrides: { grant: ["manage:all"], revoke: [] },
+      },
     });
     expect(await reasonOf(redeemInviteFor(deps, { token: TOKEN, password: GOOD_PASSWORD }))).toBe(
       "invite-member-now-privileged",

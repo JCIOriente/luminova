@@ -43,8 +43,8 @@ export interface RolePermsDeps {
  *  must still skip its query outright (pinned by a test in this file's suite).
  *
  *  Production callers: claims-sync/sync.ts (the onMemberWritten / onRoleWritten trigger),
- *  set-user-roles.ts (the setUserRoles admin callable) and ordinary-perms.ts (the invite
- *  guards). */
+ *  set-user-roles.ts (the setUserRoles admin callable) and protection-deps.ts (the invite
+ *  guard). */
 export async function resolveMemberPerms(
   deps: RolePermsDeps,
   builtInRoleNames: Role[],

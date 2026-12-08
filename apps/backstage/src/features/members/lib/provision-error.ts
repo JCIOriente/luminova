@@ -2,7 +2,7 @@ import type { ProvisionBlockReason } from "@luminova/types";
 import { isUnauthenticated, refusalMessage } from "../../../lib/callable-refusal";
 
 // provisionMemberLogin tags every refusal it can be argued with using details.reason, so the
-// UI can name the actual blocker instead of a dead-end generic failure. Three of the five are
+// UI can name the actual blocker instead of a dead-end generic failure. Several are
 // non-Admin refusals a delegate can hit on a member the client cannot fully evaluate
 // (provisionBlockedForNonAdmin sees the member doc, not the Auth directory), and without a
 // message each reads as a transient error the operator retries forever.
@@ -15,14 +15,14 @@ const MESSAGES: Readonly<Record<ProvisionBlockReason, string>> = {
     "El miembro ya está vinculado a otro acceso (correo cambiado). Desvincúlalo desde la consola antes de reintentar.",
   "reprovision-requires-admin":
     "Ya existe un acceso para este correo. Pídele a un administrador que lo reenvíe o lo vincule.",
-  "granted-member-requires-admin":
-    "Este miembro tiene roles o permisos asignados: solo un administrador puede crear su acceso.",
-  "power-seat-requires-admin":
-    "El cargo de este miembro otorga permisos: solo un administrador puede crear su acceso.",
   "member-email-malformed":
     "El correo guardado de este miembro no es válido. Corrígelo en su ficha antes de crear su acceso.",
-  "privileged-account-requires-admin":
-    "La cuenta de este miembro tiene permisos especiales: solo un administrador puede generar su enlace.",
+  "executive-committee-requires-admin":
+    "Este miembro es o fue parte del CEL: solo un administrador puede generar su enlace.",
+  "admin-account-requires-admin":
+    "Este miembro es administrador: solo otro administrador puede generar su enlace.",
+  "cargo-unreadable-requires-admin":
+    "No pudimos leer un cargo de este miembro: solo un administrador puede generar su enlace.",
   "account-disabled-requires-admin":
     "La cuenta de este miembro está deshabilitada. Un administrador debe revisarla antes de generar un enlace.",
   "member-not-found": "Este miembro ya no existe. Actualiza la lista e inténtalo de nuevo.",

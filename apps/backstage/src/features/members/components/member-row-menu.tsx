@@ -54,15 +54,10 @@ export function MemberRowMenu({
       </Can>
 
       {/* issueMemberInvite is requireAdminOrPerm(create:MemberLogin) — the Admin role or that
-          exact code, never the manage:all perm. memberProvisionBlocked mirrors the refusals
-          the callable applies to a non-Admin that a CLIENT CAN SEE (direct grants, a
-          power-granting cargo in any term). It no longer mirrors "already has a login": after
-          D3 that is the RECOVERY branch, not a refusal, and since this gate is a MOUNT gate —
-          the item does not render at all — keeping it would have meant beacon allowing
-          recovery while the menu never offered it.
-          Three refusals stay invisible here (adoption, self-heal, a privileged Auth account):
-          each needs Auth-directory state no client can read, so they 403 with a tagged reason
-          that provisionErrorMessage names. */}
+          exact code, never the manage:all perm. memberProvisionBlocked mirrors the CEL / Admin
+          refusal as far as a client can see it; what needs the Auth directory or the role docs
+          comes back as a tagged refusal that provisionErrorMessage names. An existing login is
+          the RECOVERY branch, not a refusal. */}
       <ActionGate when={canProvisionLogin && !provisionBlocked}>
         <MenuItem onSelect={() => onProvision(member)}>
           {/* Derived, not hand-typed: this menu used to say "Reenviar invitación" / "Invitar a

@@ -87,50 +87,10 @@ grants.
 
 ## `create:MemberLogin` — what is actually privileged
 
-The invite **email** is not. `apps/backstage/src/lib/auth/request-password-reset.ts` is a plain
-client-side `sendPasswordResetEmail` that any signed-in user can already call. What the callable
-owns is Auth account creation, uid linking (the only path that can write `members.uid` at all,
-since the rules forbid it on every client lane) and the initial claim write.
-
-**A non-Admin caller may provision a member only when that member has NO login yet** — no
-existing Auth account for their email, and no stored `uid`. Adoption, re-provision/resend, and
-the deleted-account self-heal are all Admin-only.
-
-**And only when that member carries no grants of either kind.** `syncMemberClaims` mints from
-two independent sources, so the guard has to ask about both:
-
-- *Direct grants* — `roleIds` and `permissionOverrides` become `perms`, with no cargo involved.
-  These are exactly what the Admin-only roles panel writes, so "granted but not yet invited" is
-  as ordinary a state as "seated but not yet invited".
-- *Cargo grants* — a cargo's `grants` become `roles`. The guard checks EVERY term in the map,
-  not just the current one: `syncMemberClaims` reads the current term at trigger time, so a
-  future-term entry is invisible today and mints on the UTC-year rollover.
-
-**And only when that member is not POWER-SEATED.** "Unprovisioned" does not mean "enrolled by
-this delegate": every uid-less member is reachable by `memberId`, including one an Admin already
-seated on an Admin-granting cargo — the normal state between being seated and being invited.
-Linking a uid fires `onMemberWritten`, and `resolveTrustedGrants` reads the *stored* `assignedBy`
-— a genuine Admin — so the grants are honored and Admin is minted onto the account this call
-just created. The delegate forges nothing. So a non-Admin provision is refused whenever the
-member's current-term cargo carries any grants, and fails closed when that cargo cannot be read.
-
-**A non-Admin caller never receives the `actionLink`.** `generatePasswordResetLink` returns a
-bearer credential for the account; the client sends the invite itself through the unprivileged
-`sendPasswordResetEmail`, so a delegate has no need to hold it. This is defence in depth behind
-the power-seat guard, not a substitute for it — with `manage:Member` an attacker can rewrite
-`members.email` first (the rules do not pin it) and receive the ordinary reset mail in their own
-inbox, which suppressing the link alone would not stop.
-
-The resend path is restricted for the same reason as adoption, and it is the less obvious one:
-`passwordResetLink` is `generatePasswordResetLink`, which returns the oobCode URL **to the
-caller** — categorically different from `sendPasswordResetEmail`, which delivers the secret to
-the mailbox owner. So a delegate permitted to "resend" could pass the president's `memberId`,
-receive a live reset link for their address, set a password and sign in as them, with every
-other guard satisfied. Adoption is worse still: `members.email` is unconstrained by the rules
-and has no uniqueness check, so a delegate could file a member doc carrying an Admin's email and
-have the callable adopt that account, strip its claims and link its uid onto their own doc.
-
-This costs the delegation nothing: a genuinely new member has neither an account nor a uid.
+`docs/specs/invite-link-onboarding.md` owns this. In short: the issued link is the credential. A
+delegate may invite a member who has no login yet, or recover one already linked to the same Auth
+account, unless the member is CEL or an Admin ("Who a delegate may invite"). Adoption and the
+deleted-account self-heal are Admin-only.
 
 ## Operator notes
 
@@ -170,7 +130,7 @@ This costs the delegation nothing: a genuinely new member has neither an account
    an Admin later seats a FABRICATED member on an Admin-granting cargo, the claim is minted onto
    an account the fabricator controls. The chain needs an Admin to seat someone they did not
    verify; it existed before this feature (an Admin provisioning the same fabricated doc sends
-   the invite to the same attacker address), and the power-seat guard means a delegate cannot
+   the invite to the same attacker address), and a delegate cannot seat anyone as Admin, so cannot
    complete it alone. Treat the members list as the thing you verify before seating.
 7. **There is a consistency window.** `firestore.rules` reads the token while beacon reads stored
    claims. If a delegate's own perms are dropped (cap breach, or revocation) their cached token
@@ -183,8 +143,8 @@ This costs the delegation nothing: a genuinely new member has neither an account
    seat *themselves* on a power cargo and have it mint. It does **not** block the multi-write
    form, and nothing else in the system does either. A holder of a member-creation capability
    (`create:Member` or `manage:Member`) plus `update:BoardSeat` plus `create:MemberLogin` can:
-   create a second member on a mailbox they control, `provisionMemberLogin` it (the power-seat
-   guard does not fire — the puppet is brand new and unseated), sign in as the puppet, and then —
+   create a second member on a mailbox they control, invite it (the CEL / Admin guard does not
+   fire — the puppet is brand new and unseated), sign in as the puppet, and then —
    back as themselves — seat the *puppet* on any non-Admin power-granting cargo. That is not a
    self-assignment (`assignedBy` is the delegate's uid, the seated member is the puppet's), so
    `resolveTrustedGrants` trusts it on the `update:BoardSeat` perm alone. The delegate now

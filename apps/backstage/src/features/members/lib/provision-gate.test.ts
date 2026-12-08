@@ -5,12 +5,17 @@ import { draftProvisionBlocked, memberProvisionBlocked, type CargoLookup } from 
 
 const POWER = "pos-power";
 const PLAIN = "pos-plain";
+const GRANTING = "pos-granting";
+const CEL = "pos-cel";
 
-const catalog: CargoLookup = (id) =>
-  ({
-    [POWER]: { grants: ["Secretary"] as Position["grants"] },
-    [PLAIN]: { grants: [] as Position["grants"] },
-  })[id];
+type Entry = Pick<Position, "grants" | "category">;
+const CATALOG: Record<string, Entry> = {
+  [POWER]: { category: "JDL", grants: ["Admin"] },
+  [PLAIN]: { category: "JDL", grants: [] },
+  [GRANTING]: { category: "JDL", grants: ["Secretary", "Membership"] },
+  [CEL]: { category: "CEL", grants: [] },
+};
+const catalog: CargoLookup = (id) => CATALOG[id];
 
 function member(p: Partial<Member> = {}): Member {
   return {
@@ -51,8 +56,7 @@ describe("memberProvisionBlocked", () => {
   it("D3: OFFERS recovery for a member who already has a login", () => {
     // Inverted deliberately. This conjunct used to block every provisioned member, and in
     // member-row-menu.tsx it is a MOUNT gate — the item does not render at all — so beacon
-    // would allow delegated recovery while the UI never offered it. The power-seat and
-    // direct-grant halves below are unchanged; only this one moved.
+    // would allow delegated recovery while the UI never offered it.
     expect(memberProvisionBlocked(member({ uid: "u1" }), catalog, false)).toBe(false);
   });
 
@@ -60,54 +64,40 @@ describe("memberProvisionBlocked", () => {
     expect(memberProvisionBlocked(member({ uid: "" }), catalog, false)).toBe(false);
   });
 
-  it("BLOCKING: a login does NOT unlock a power-seated member", () => {
-    // The conjunct that moved must not drag the others with it: a provisioned member seated
-    // on a grant-conferring cargo stays Admin-only.
-    expect(
-      memberProvisionBlocked(
-        member({ uid: "u1", positions: { "2026": { cargoId: "power", comisionIds: [] } } }),
-        catalog,
-        false,
-      ),
-    ).toBe(true);
-  });
-
-  it("BLOCKING: a login does NOT unlock a directly-granted member", () => {
-    expect(memberProvisionBlocked(member({ uid: "u1", roleIds: ["custom"] }), catalog, false)).toBe(
+  it("BLOCKING: a login does NOT unlock a member seated on an Admin cargo", () => {
+    // A provisioned member seated on an Admin-granting cargo stays Admin-only.
+    expect(memberProvisionBlocked(member({ uid: "u1", ...seat(POWER) }), catalog, false)).toBe(
       true,
     );
   });
 
-  it("blocks a member carrying direct roleIds", () => {
-    expect(memberProvisionBlocked(member({ roleIds: ["custom"] }), catalog, false)).toBe(true);
-  });
-
-  it("does not block on an empty roleIds array", () => {
-    expect(memberProvisionBlocked(member({ roleIds: [] }), catalog, false)).toBe(false);
-  });
-
-  it("blocks a member carrying a permissionOverrides GRANT", () => {
+  it("offers a member whatever roles, overrides or director cargo they hold", () => {
+    expect(memberProvisionBlocked(member({ uid: "u1", roleIds: ["custom"] }), catalog, false)).toBe(
+      false,
+    );
     expect(
       memberProvisionBlocked(
         member({ permissionOverrides: { grant: ["update:Member"], revoke: [] } }),
         catalog,
         false,
       ),
-    ).toBe(true);
+    ).toBe(false);
+    expect(memberProvisionBlocked(member(seat(GRANTING)), catalog, false)).toBe(false);
   });
 
-  // Deliberate mirror of beacon's hasDirectGrants, which checks `grant` only: a revoke-only
-  // override mints nothing, so it is not a reason to withhold the invite. Widening this to
-  // "has any override" would silently take the affordance away from a delegate for a member
-  // who has strictly FEWER permissions than the default.
-  it("BLOCKING: does NOT block on a revoke-only override — it mints nothing", () => {
+  it("BLOCKING: blocks a CEL cargo from any term, even one that grants nothing", () => {
+    expect(memberProvisionBlocked(member(seat(CEL)), catalog, false)).toBe(true);
+    expect(memberProvisionBlocked(member(seat(CEL, "2019")), catalog, false)).toBe(true);
+  });
+
+  it("BLOCKING: blocks a manage:all override", () => {
     expect(
       memberProvisionBlocked(
-        member({ permissionOverrides: { grant: [], revoke: ["update:Member"] } }),
+        member({ permissionOverrides: { grant: ["manage:all"], revoke: [] } }),
         catalog,
         false,
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("blocks a member seated on a power-granting cargo in the CURRENT term", () => {
@@ -148,7 +138,7 @@ describe("memberProvisionBlocked", () => {
   // beacon's readCargoIds, which pushes "" rather than skipping it — "a malformed shape must
   // never read as 'no cargo', that is the guard's own bypass" — and then refuses it at
   // isSafeDocId. The gate used to test `term.cargoId ? [...] : []`, so "" read as "no cargo"
-  // here: the invite was offered, the click 403'd with power-seat-requires-admin, and the
+  // here: the invite was offered, the click 403'd with cargo-unreadable-requires-admin, and the
   // message named a cargo that does not exist. Now only undefined/null are skipped, so ""
   // falls through to the unresolvable-cargo clause and blocks — same direction as beacon.
   it("BLOCKING: blocks an EMPTY-STRING cargoId instead of reading it as no cargo", () => {
@@ -182,8 +172,8 @@ describe("memberProvisionBlocked", () => {
       // `member({ uid: "u1" })` is deliberately NOT here any more: after D3 a provisioned,
       // grant-free member is offered to a delegate too. Every remaining entry is a refusal
       // that still stands for a non-Admin.
-      member({ roleIds: ["custom"] }),
-      member({ permissionOverrides: { grant: ["update:Member"], revoke: [] } }),
+      member({ permissionOverrides: { grant: ["manage:all"], revoke: [] } }),
+      member(seat(CEL)),
       member(seat(POWER)),
       member(seat(POWER, nextTerm)),
       member(seat("gone")),

@@ -53,7 +53,7 @@ function shapeOf(v: unknown): string {
 
 /** ABSENT, for every field below: `undefined` or an explicit `null`. Both are the ordinary
  *  shape of an ordinary member — and null specifically is admitted by the rules'
- *  unchanged()/touched() gap (see hasDirectGrants in provision-member-login.ts), so it reaches
+ *  unchanged()/touched() gap (no rule type-checks these fields), so it reaches
  *  here on real docs. Neither is an anomaly, and logging them would fire on nearly every
  *  member write, burying the anomalies in the noise. Same reason the `rejectedCargoId !== null`
  *  guard in sync.ts exists. */

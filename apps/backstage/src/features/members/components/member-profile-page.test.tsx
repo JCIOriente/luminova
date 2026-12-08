@@ -207,12 +207,12 @@ describe("MemberProfilePage — InviteAccess", () => {
     // dead-end generic "no se pudo" is what the reason table exists to remove.
     callable.mockRejectedValue(
       Object.assign(new Error("denied"), {
-        details: { reason: "privileged-account-requires-admin" },
+        details: { reason: "admin-account-requires-admin" },
       }),
     );
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: "Invitar acceso" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/permisos especiales/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/es administrador/i);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -365,10 +365,10 @@ describe("MemberProfilePage — InviteAccess survives its own success", () => {
     expect(screen.queryByRole("button", { name: /acceso/ })).not.toBeInTheDocument();
   });
 
-  it("still hides the button from a delegate for a member carrying direct grants", () => {
+  it("offers the button to a delegate for a member carrying direct grants", () => {
     memberQuery.data = member({ uid: "existing-uid", roleIds: ["custom"] });
     renderPage(DELEGATE);
-    expect(screen.queryByRole("button", { name: /acceso/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recuperar acceso" })).toBeInTheDocument();
   });
 
   // …and the perm gate is untouched: it still decides whether InviteAccess mounts AT ALL.

@@ -1,16 +1,10 @@
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import type { HttpsError } from "firebase-functions/v2/https";
-import type { Role } from "@luminova/auth/roles";
 import { passwordPolicyViolations, passwordTooLong } from "@luminova/types/password-policy";
 import { INVITE_RATE_LIMITS } from "@luminova/types/member-invite";
 import type { InviteBlockReason, InviteKind, InviteStatus } from "@luminova/types";
-import {
-  accountIsPrivileged,
-  hasDirectGrants,
-  readCargoIds,
-  type OrdinaryPerms,
-} from "./invite-guards.js";
+import { inviteProtection, type ProtectionDeps } from "./invite-protection.js";
 import { hashInviteToken, isSafeTokenHash } from "./invite-token.js";
 import { inviteBlocked, inviteRateLimited } from "./provision-errors.js";
 import { createRateLimiter, type RateLimiter } from "./rate-limit.js";
@@ -84,7 +78,7 @@ export interface RateGate {
   shouldLogRefusal?(nowMs: number): boolean;
 }
 
-export interface RedeemDeps {
+export interface RedeemDeps extends ProtectionDeps {
   now(): number;
   /** Consulted before ANY I/O. Part of the port, not a defaulted parameter: a default that
    *  admits everything would let a test pass while running no limiter at all. */
@@ -92,8 +86,6 @@ export interface RedeemDeps {
   getInvite(tokenHash: string): Promise<InviteDoc | null>;
   getMember(memberId: string): Promise<Record<string, unknown> | null>;
   getUserByUid(uid: string): Promise<RedeemUser | null>;
-  getPositionGrants(cargoId: string): Promise<Role[] | null>;
-  getOrdinaryPerms(): Promise<OrdinaryPerms>;
   /** Flip `pending -> used` TRANSACTIONALLY. The transaction is also the mutual-exclusion
    *  primitive for two tabs racing: the loser sees a non-pending status.
    *
@@ -248,17 +240,13 @@ function refuse(
   return inviteBlocked(reason, message);
 }
 
-/** The three privilege guards, re-run at redemption.
+/** The CEL / Admin guard, re-run at redemption.
  *
- *  The token is a bearer credential valid for 48 hours, so every guard `issueMemberInvite`
- *  ran evaluated the authorization question at the instant the link was minted. Without this:
- *  day 1 a delegate issues a recovery link for a grant-free member (D3's intent); day 3 an
- *  Admin seats them on Tesorero and claims-sync mints the role; day 4 the delegate redeems the
- *  token they kept and is Tesorero. The same shape works on an initial invite.
+ *  The token is a bearer credential valid for 48 hours: day 1 a delegate issues a link for a
+ *  member, day 3 an Admin seats them on the CEL, day 4 the delegate redeems the token they kept.
  *
- *  Exempt when the invite was issued by an Admin: an Admin is subject to none of these at
- *  issue, so re-imposing them here would break the Admin's own recovery path — the in-product
- *  remedy for a locked-out Admin. */
+ *  Exempt when the invite was issued by an Admin: an Admin is not subject to the guard at
+ *  issue, and re-imposing it would break the Admin's own recovery path. */
 async function memberBecamePrivileged(
   deps: RedeemDeps,
   invite: InviteDoc,
@@ -266,14 +254,7 @@ async function memberBecamePrivileged(
   user: RedeemUser,
 ): Promise<boolean> {
   if (invite.issuedByAdmin) return false;
-  if (hasDirectGrants(member)) return true;
-  if (accountIsPrivileged(user.customClaims, await deps.getOrdinaryPerms())) return true;
-  for (const cargoId of readCargoIds(member)) {
-    const grants = await deps.getPositionGrants(cargoId);
-    // Fail closed: an unreadable cargo counts as power-conferring, exactly as at issue.
-    if (grants === null || grants.length > 0) return true;
-  }
-  return false;
+  return (await inviteProtection(deps, invite.memberId, member, user.customClaims)) !== null;
 }
 
 /** The outcomes a lost claim can report: every stored status, plus the two that have none —
@@ -347,7 +328,7 @@ export async function redeemInviteFor(
       tokenHash,
       invite,
       "invite-member-now-privileged",
-      "this member now holds permissions; an administrator must issue the link",
+      "this member is now CEL or an Admin; an administrator must issue the link",
     );
   }
 

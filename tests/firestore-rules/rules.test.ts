@@ -1310,16 +1310,15 @@ describe("firestore.rules — members", () => {
       updateDoc(doc(as("u", ["Membership"]), "members/m1"), { name: "Ana Rivas Paz" }),
     );
   });
-  // ACCEPTED EXPOSURE — pins the premise three beacon guards are built on
-  // (provisionMemberLogin's adoption guard and power-seat guard, in
-  // apps/beacon/src/provision-member-login.ts, plus their tests and the rules comments
-  // near currentCargoGrantsEmpty()): "firestore.rules never constrains members.email".
+  // ACCEPTED EXPOSURE — pins the premise beacon's invite guards are built on (the adoption
+  // branch and relink guard in apps/beacon/src/issue-member-invite.ts, plus their tests):
+  // "firestore.rules never constrains members.email".
   // memberWriteInvariants() locks totalPoints/uid/publicProfile and gates positions —
   // email is not among them, so any canDo('update','Member') holder may rewrite ANY
   // member's email, not just their own. "u" does not own members/m1 (owner-uid does).
   // If a later PR pins email here, this test goes red first — the signal that the beacon
   // guards it justifies are now over-strict, not that something silently broke.
-  it("ACCEPTED EXPOSURE: a manage:Member holder may rewrite another member's email (why beacon's adoption + power-seat guards exist)", async () => {
+  it("ACCEPTED EXPOSURE: a manage:Member holder may rewrite another member's email (why beacon's adoption + relink guards exist)", async () => {
     await assertSucceeds(
       updateDoc(doc(as("u", ["Membership"]), "members/m1"), { email: "rewritten@example.com" }),
     );

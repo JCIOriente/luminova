@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { HttpsError } from "firebase-functions/v2/https";
 import type { Role } from "@luminova/auth/roles";
-import { BUILT_IN_ROLE_PERMS } from "@luminova/types/role-definition";
 import { INVITE_PURGE_MS, INVITE_TTL_MS } from "@luminova/types/member-invite";
 import {
   validateProvisionInput,
@@ -104,11 +103,11 @@ function fakeDeps(opts: {
       calls.commits.push(commit);
       if (opts.commitThrows) throw opts.commitThrows;
     },
-    getPositionGrants: async (cargoId) => opts.positions?.[cargoId] ?? null,
-    getOrdinaryPerms: async () => ({
-      Member: BUILT_IN_ROLE_PERMS.Member,
-      Scanner: BUILT_IN_ROLE_PERMS.Scanner,
-    }),
+    getCargo: async (cargoId) => {
+      const grants = opts.positions?.[cargoId];
+      return grants ? { category: "JDL", grants } : null;
+    },
+    getEffectivePerms: async (_roles, _roleIds, overrides) => overrides.grant,
   };
   return { deps, calls };
 }
@@ -241,7 +240,7 @@ describe("issueInvite", () => {
     // This case used to be refused by the blanket adoption guard ("already has a login"). D3
     // deliberately opened that branch, so the SAME attack — a create:MemberLogin holder naming
     // the president's memberId to receive a live credential for their account — is now held
-    // off by accountIsPrivileged instead. The member doc is clean; only the live Auth account
+    // off by claimsAreAdmin instead. The member doc is clean; only the live Auth account
     // knows it is privileged, which is exactly the gap the doc-reading guards cannot see.
     const { deps, calls } = fakeDeps({
       member: { ...active, uid: "u1" },
@@ -251,14 +250,14 @@ describe("issueInvite", () => {
     });
     await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
       code: "permission-denied",
-      details: { reason: "privileged-account-requires-admin" },
+      details: { reason: "admin-account-requires-admin" },
     });
     expect(calls.setClaims).toEqual([]);
     expect(calls.linkUid).toEqual([]);
     expect(calls.commits).toEqual([]);
   });
 
-  it("D3: a delegate MAY recover a provisioned, grant-free, unprivileged member", async () => {
+  it("D3: a delegate MAY recover a provisioned non-CEL, non-Admin member", async () => {
     // The decision this feature turns on. Every other guard passes; this is the recovery
     // branch the exhaustive switch opened, and the residual the spec names: the delegate can
     // redeem this token themselves and be that member. Auditable (issuedBy), not prevented.
@@ -280,9 +279,7 @@ describe("issueInvite", () => {
     // The regression a two-branch split would have introduced. The member doc carries a uid
     // but no Auth account resolves (deleted out of band), so it is NEITHER the recovery branch
     // NOR the initial one — and with a two-way split it would fall straight through to
-    // createUser -> fresh uid -> linkUid onto the existing member doc, by a delegate. The
-    // escalation happens to be closed by the power-seat and direct-grant guards, but that is
-    // luck, not design.
+    // createUser -> fresh uid -> linkUid onto the existing member doc, by a delegate.
     const { deps, calls } = fakeDeps({ member: { ...active, uid: "dead-uid" } });
     await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
       code: "permission-denied",
@@ -355,88 +352,20 @@ describe("issueInvite", () => {
     });
   });
 
-  it("BLOCKING: a non-Admin caller may NOT provision a POWER-SEATED member", async () => {
-    // The escalation this closes, and the delegate forges nothing to get it: any uid-less
-    // member is reachable — including one an Admin already seated on an Admin-granting cargo,
-    // which is the normal state between being seated and being invited. linkUid() fires
-    // onMemberWritten, resolveTrustedGrants reads the STORED assignedBy (a genuine Admin),
-    // honors the grants, and mints Admin onto the uid this call just created. The attacker
-    // then reaches that uid through the invite mail — which lands in THEIR inbox if they also
-    // hold manage:Member and rewrote members.email first, since the rules never pin it.
+  it("BLOCKING: a non-Admin caller may NOT provision a member seated on an ADMIN cargo", async () => {
     const { deps, calls } = fakeDeps({
       member: {
-        ...active,
-        positions: { [TERM]: { cargoId: "pos-pres", comisionIds: [], assignedBy: "admin-uid" } },
+        email: "a@b.co",
+        active: true,
+        positions: { "2026": { cargoId: "pos-pres", comisionIds: [], assignedBy: "admin-uid" } },
       },
       positions: { "pos-pres": ["Admin"] },
     });
     await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
       code: "permission-denied",
-      details: { reason: "power-seat-requires-admin" },
+      details: { reason: "admin-account-requires-admin" },
     });
     expect(calls.createUser).toEqual([]);
-    expect(calls.linkUid).toEqual([]);
-  });
-
-  it("BLOCKING: a non-Admin caller may NOT provision a member carrying DIRECT grants", async () => {
-    // The other half of the claims-mint surface. syncMemberClaims mints `roles` from trusted
-    // cargo grants AND `perms` from roleIds + permissionOverrides — the second path needs no
-    // cargo at all, and "granted but not yet invited" is exactly what the Admin-only roles
-    // panel produces. Without this, a manage:Member + create:MemberLogin holder rewrites such
-    // a member's email (the rules never pin it), provisions them, and the account they now
-    // control is minted that member's whole granted perm set — which may itself include
-    // update:BoardSeat, chaining into the seating lane.
-    const granted: Record<string, unknown>[] = [
-      { roleIds: ["custom-role"] },
-      { permissionOverrides: { grant: ["update:BoardSeat"], revoke: [] } },
-    ];
-    for (const fields of granted) {
-      const { deps, calls } = fakeDeps({ member: { ...active, ...fields } });
-      await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
-        code: "permission-denied",
-        details: { reason: "granted-member-requires-admin" },
-      });
-      expect(calls.createUser).toEqual([]);
-      expect(calls.linkUid).toEqual([]);
-    }
-  });
-
-  it("fails closed on a PRESENT but malformed grants shape", async () => {
-    const malformed: Record<string, unknown>[] = [
-      { roleIds: "custom-role" },
-      { roleIds: {} },
-      { permissionOverrides: "nope" },
-      { permissionOverrides: { grant: "update:BoardSeat" } },
-      { permissionOverrides: ["manage:all"] },
-    ];
-    for (const fields of malformed) {
-      const { deps } = fakeDeps({ member: { ...active, ...fields } });
-      await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
-        code: "permission-denied",
-        details: { reason: "granted-member-requires-admin" },
-      });
-    }
-  });
-
-  it("treats empty / absent / explicitly-null grants as ungranted", async () => {
-    // The paired ALLOW. The rules' unchanged()/touched() gap admits an explicit null, and
-    // parseMember resolves that to [] — so null must read as "no grants", not as malformed,
-    // or ordinary members become un-invitable by a delegate.
-    const ungranted: Record<string, unknown>[] = [
-      {},
-      { roleIds: [] },
-      { roleIds: null },
-      { permissionOverrides: null },
-      { permissionOverrides: { grant: [], revoke: [] } },
-      { permissionOverrides: { revoke: ["read:Member"] } },
-      { roleIds: [], permissionOverrides: { grant: [], revoke: [] } },
-    ];
-    for (const fields of ungranted) {
-      const { deps } = fakeDeps({ member: { ...active, ...fields } });
-      await expect(issueInvite(deps, "m1", "caller", DELEGATE)).resolves.toMatchObject({
-        email: "a@b.co",
-      });
-    }
   });
 
   it("fails closed on a PRESENT but malformed positions shape", async () => {
@@ -454,7 +383,7 @@ describe("issueInvite", () => {
       const { deps, calls } = fakeDeps({ member: { ...active, ...positions } });
       await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
         code: "permission-denied",
-        details: { reason: "power-seat-requires-admin" },
+        details: { reason: "cargo-unreadable-requires-admin" },
       });
       expect(calls.createUser).toEqual([]);
     }
@@ -481,7 +410,7 @@ describe("issueInvite", () => {
     }
   });
 
-  it("BLOCKING: a FUTURE-term power cargo is refused too, not just the current term", async () => {
+  it("BLOCKING: a FUTURE-term Admin cargo is refused too, not just the current term", async () => {
     // syncMemberClaims reads positions[currentTermKey()] at TRIGGER time, so a next-term entry
     // is invisible today and mints on the UTC-year rollover — a genuine Admin in assignedBy,
     // the cargo's grants honored, onto an account a delegate caused to exist. Every client
@@ -496,7 +425,7 @@ describe("issueInvite", () => {
     });
     await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
       code: "permission-denied",
-      details: { reason: "power-seat-requires-admin" },
+      details: { reason: "admin-account-requires-admin" },
     });
     expect(calls.createUser).toEqual([]);
   });
@@ -529,7 +458,7 @@ describe("issueInvite", () => {
     });
     await expect(issueInvite(missing.deps, "m1", "caller-uid", false)).rejects.toMatchObject({
       code: "permission-denied",
-      details: { reason: "power-seat-requires-admin" },
+      details: { reason: "cargo-unreadable-requires-admin" },
     });
     // The malformed half pins readCargoIds' `isSafeDocId(cargoId) ? cargoId : ""` mapping,
     // which is why the fake ANSWERS "a/b" with a grant-free cargo: without that seed both
@@ -545,7 +474,7 @@ describe("issueInvite", () => {
     });
     await expect(issueInvite(malformed.deps, "m1", "caller-uid", false)).rejects.toMatchObject({
       code: "permission-denied",
-      details: { reason: "power-seat-requires-admin" },
+      details: { reason: "cargo-unreadable-requires-admin" },
     });
   });
 

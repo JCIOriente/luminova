@@ -56,11 +56,13 @@ describe("useIssueMemberInvite", () => {
 
   it("rejects when the callable refuses, carrying the tag the UI explains", async () => {
     callable.mockRejectedValue(
-      Object.assign(new Error("denied"), { details: { reason: "power-seat-requires-admin" } }),
+      Object.assign(new Error("denied"), {
+        details: { reason: "executive-committee-requires-admin" },
+      }),
     );
     const { result } = setup();
     await expect(result.current.mutateAsync("m1")).rejects.toMatchObject({
-      details: { reason: "power-seat-requires-admin" },
+      details: { reason: "executive-committee-requires-admin" },
     });
   });
 

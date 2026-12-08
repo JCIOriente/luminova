@@ -33,11 +33,15 @@ const handlers = {
   onUnpublish: noop,
 };
 
-const cargo = (id: string, grants: Position["grants"]): Position => ({
+const cargo = (
+  id: string,
+  grants: Position["grants"],
+  category: Position["category"] = "JDL",
+): Position => ({
   id,
   title: id,
   titleFemale: id,
-  category: "CEL",
+  category,
   grants,
   term: null,
   sigla: null,
@@ -46,11 +50,10 @@ const cargo = (id: string, grants: Position["grants"]): Position => ({
   deletedAt: null,
 });
 
-// The catalog the row menu resolves seated cargos against. `pos-power` confers a role, so
-// beacon's power-seat guard refuses a non-Admin provisioning its holder; `pos-plain` is the
-// grant-free control that proves the gate keys on the grants, not on being seated at all.
+// The catalog the row menu resolves seated cargos against: `pos-cel` is protected by its
+// category, `pos-plain` is the control that proves being seated is not what blocks.
 const POSITIONS_BY_ID: ReadonlyMap<string, Position> = new Map([
-  ["pos-power", cargo("pos-power", ["Secretary"])],
+  ["pos-cel", cargo("pos-cel", ["Secretary"], "CEL")],
   ["pos-plain", cargo("pos-plain", [])],
 ]);
 
@@ -190,7 +193,7 @@ describe("MemberRowMenu", () => {
   // Every case above renders either a member with NO uid or an Admin caller, so the second
   // disjunct of the old `isAdmin || !member.uid` gate was never the deciding term and the
   // whole conjunct survived deletion. These pin each refusal `provisionMember` applies to a
-  // NON-Admin caller: adoption, direct grants, and a power-granting cargo in any term.
+  // NON-Admin caller: adoption, and a CEL or Admin cargo in any term.
 
   const openMenu = () => userEvent.click(screen.getByLabelText(/Acciones para Ana/));
 
@@ -200,16 +203,16 @@ describe("MemberRowMenu", () => {
     expect(screen.getByText("Invitar acceso")).toBeInTheDocument();
   });
 
-  it("shows it to a delegate for a member seated on a GRANT-FREE cargo", async () => {
-    // The control for the two cases below: being seated is not the blocker, conferring power
-    // is. Without this the cargo clause could be "seated at all" and nothing would notice.
+  it("shows it to a delegate for a member seated on a director cargo", async () => {
+    // The control for the CEL cases below: being seated is not the blocker. Without this the
+    // cargo clause could be "seated at all" and nothing would notice.
     renderMenu(member({ status: "Activo", ...seated("pos-plain") }), DELEGATE);
     await openMenu();
     expect(screen.getByText("Invitar acceso")).toBeInTheDocument();
   });
 
   it("D3: OFFERS recovery to a delegate for a member who already has a login", async () => {
-    // Inverted deliberately. beacon's recovery branch now allows a delegate on a grant-free,
+    // Inverted deliberately. beacon's recovery branch allows a delegate on a non-CEL, non-Admin
     // unseated member, and this gate is a MOUNT gate — hiding the item would have meant the
     // feature shipping as dead code. The residual is named in the spec: a delegate can redeem
     // the link themselves and be that member, which is why it is auditable (issuedBy).
@@ -218,42 +221,37 @@ describe("MemberRowMenu", () => {
     expect(screen.getByText("Recuperar acceso")).toBeInTheDocument();
   });
 
-  it("BLOCKING: a login still does NOT unlock a power-seated member for a delegate", async () => {
+  it("BLOCKING: a login still does NOT unlock a CEL member for a delegate", async () => {
     // The conjunct that moved must not drag the others with it.
-    renderMenu(member({ status: "Activo", uid: "u1", ...seated("pos-power") }), DELEGATE);
+    renderMenu(member({ status: "Activo", uid: "u1", ...seated("pos-cel") }), DELEGATE);
     await openMenu();
     expect(screen.queryByText("Recuperar acceso")).not.toBeInTheDocument();
     expect(screen.queryByText("Invitar acceso")).not.toBeInTheDocument();
   });
 
-  it("BLOCKING: hides it from a delegate for a member seated on a power-granting cargo", async () => {
-    renderMenu(member({ status: "Activo", ...seated("pos-power") }), DELEGATE);
+  it("BLOCKING: hides it from a delegate for a member seated on a CEL cargo", async () => {
+    renderMenu(member({ status: "Activo", ...seated("pos-cel") }), DELEGATE);
     await openMenu();
     expect(screen.queryByText("Invitar acceso")).not.toBeInTheDocument();
   });
 
-  it("BLOCKING: hides it from a delegate for a member carrying direct roleIds", async () => {
+  it("shows it to a delegate for a member carrying direct roleIds", async () => {
     renderMenu(member({ status: "Activo", roleIds: ["custom-role"] }), DELEGATE);
     await openMenu();
-    expect(screen.queryByText("Invitar acceso")).not.toBeInTheDocument();
+    expect(screen.getByText("Invitar acceso")).toBeInTheDocument();
   });
 
   it("BLOCKING: hides it from a delegate while the cargo catalog is still empty (fails closed)", async () => {
     // The positions query has not landed, so the seated id resolves to undefined. Fail closed:
     // offer the invite once the catalog arrives rather than offer it and then 403.
-    renderMenu(
-      member({ status: "Activo", ...seated("pos-power") }),
-      DELEGATE,
-      undefined,
-      new Map(),
-    );
+    renderMenu(member({ status: "Activo", ...seated("pos-cel") }), DELEGATE, undefined, new Map());
     await openMenu();
     expect(screen.queryByText("Invitar acceso")).not.toBeInTheDocument();
   });
 
   // BLOCKING: an EMPTY-STRING cargoId is a MALFORMED seat, not an empty one, and the gate used
   // to drop it with a truthiness test — so this member looked unseated, the invite was offered,
-  // and the click 403'd with power-seat-requires-admin naming a cargo that does not exist.
+  // and the click 403'd with cargo-unreadable-requires-admin naming a cargo that does not exist.
   // beacon's readCargoIds pushes "" on purpose ("a malformed shape must never read as 'no
   // cargo' — that is the guard's own bypass") and refuses it at isSafeDocId; the client now
   // lets it fall through to the unresolvable-cargo clause and fails closed the same way.
@@ -275,7 +273,7 @@ describe("MemberRowMenu", () => {
   it("still shows it to an Admin in every one of those cases", async () => {
     for (const m of [
       member({ status: "Activo", uid: "u1" }),
-      member({ status: "Activo", ...seated("pos-power") }),
+      member({ status: "Activo", ...seated("pos-cel") }),
       member({ status: "Activo", ...seated("") }),
       member({ status: "Activo", roleIds: ["custom-role"] }),
     ]) {

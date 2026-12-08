@@ -35,7 +35,7 @@ const MESSAGES: Readonly<Record<InviteBlockReason, string>> = {
   // re-issuing hits the very same guard. Sending them back to "quien te invitó" would send
   // them to someone who cannot help.
   "invite-member-now-privileged":
-    "Tu cuenta ahora tiene permisos especiales, así que este enlace dejó de servir. Pídele a un administrador que te genere uno nuevo.",
+    "Tu cargo o tus permisos cambiaron, así que este enlace dejó de servir. Pídele a un administrador que te genere uno nuevo.",
   "invite-account-disabled":
     "Tu cuenta está deshabilitada. Escríbenos para reactivarla antes de crear tu contraseña.",
   "invite-password-weak":

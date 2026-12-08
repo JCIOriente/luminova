@@ -18,7 +18,7 @@ describe("provisionErrorMessage", () => {
     );
   });
 
-  // The three non-Admin refusals. provisionBlockedForNonAdmin sees the member DOC, not the
+  // Non-Admin refusals. provisionBlockedForNonAdmin sees the member DOC, not the
   // Auth directory, so a delegate still reaches these — and without a message each reads as a
   // transient failure the operator retries forever.
   it("names beacon's adoption refusal (reprovision-requires-admin)", () => {
@@ -27,15 +27,15 @@ describe("provisionErrorMessage", () => {
     );
   });
 
-  it("names beacon's direct-grants refusal (granted-member-requires-admin)", () => {
-    expect(provisionErrorMessage(blocked("granted-member-requires-admin"), FALLBACK)).toBe(
-      "Este miembro tiene roles o permisos asignados: solo un administrador puede crear su acceso.",
+  it("names the CEL refusal", () => {
+    expect(provisionErrorMessage(blocked("executive-committee-requires-admin"), FALLBACK)).toMatch(
+      /CEL/,
     );
   });
 
-  it("names beacon's power-seat refusal (power-seat-requires-admin)", () => {
-    expect(provisionErrorMessage(blocked("power-seat-requires-admin"), FALLBACK)).toBe(
-      "El cargo de este miembro otorga permisos: solo un administrador puede crear su acceso.",
+  it("names the Admin refusal", () => {
+    expect(provisionErrorMessage(blocked("admin-account-requires-admin"), FALLBACK)).toMatch(
+      /es administrador/,
     );
   });
 

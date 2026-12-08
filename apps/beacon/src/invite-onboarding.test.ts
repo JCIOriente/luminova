@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { BUILT_IN_ROLE_PERMS } from "@luminova/types/role-definition";
-import type { PermissionCode } from "@luminova/types";
+import type { PermissionCode, TermPositions } from "@luminova/types";
 import { syncMemberClaims, type ClaimsSyncDeps } from "./claims-sync/sync.js";
 import type { LiveBuiltInRoleDoc } from "./claims-sync/resolve-member-perms.js";
 import { issueInvite, type InviteDeps, type ProvisionUser } from "./issue-member-invite.js";
-import { readOrdinaryPerms } from "./ordinary-perms.js";
+import { resolveMemberPerms } from "./claims-sync/resolve-member-perms.js";
+import type { Cargo } from "@luminova/auth/invite-rule";
+import type { ProtectionDeps } from "./invite-protection.js";
 import {
   createRateGate,
   redeemInviteFor,
@@ -19,8 +20,27 @@ const NOW = 1_700_000_000_000;
 const EMAIL = "ana@jci.bo";
 const PASSWORD = "Abcde1";
 
-function world(roleDocs: LiveBuiltInRoleDoc[] = []) {
-  const member: Record<string, unknown> = { name: "Ana", email: EMAIL, active: true };
+const CARGOS: Record<string, Cargo> = {
+  presidente: { category: "CEL", grants: ["Admin"] },
+  tesorero: { category: "CEL", grants: ["Treasury"] },
+  "cel-sin-permisos": { category: "CEL", grants: [] },
+  "director-sin-permisos": { category: "JDL", grants: [] },
+  "director-con-permisos": { category: "JDL", grants: ["ProjectManager", "Membership"] },
+  comision: { category: "Comision", grants: ["ActivityManager"] },
+  "admin-fuera-del-cel": { category: "JDL", grants: ["Admin"] },
+};
+
+const ROLES: Record<string, PermissionCode[]> = {
+  custom: ["manage:Lead", "update:BoardSeat"],
+  superuser: ["manage:all"],
+};
+
+const seat = (cargoId: string, term = "2026"): Record<string, TermPositions> => ({
+  [term]: { cargoId, comisionIds: [], assignedBy: "admin-uid" },
+});
+
+function world(shape: Record<string, unknown> = {}, roleDocs: LiveBuiltInRoleDoc[] = []) {
+  const member: Record<string, unknown> = { name: "Ana", email: EMAIL, active: true, ...shape };
   const users = new Map<string, ProvisionUser>();
   const invites = new Map<string, InviteDoc>();
   const passwords = new Map<string, string>();
@@ -34,14 +54,22 @@ function world(roleDocs: LiveBuiltInRoleDoc[] = []) {
   const claims: ClaimsSyncDeps = {
     getRoleDocsByBuiltInKeys: async (keys) =>
       roleDocs.filter((doc) => keys.includes(doc.builtInKey)),
-    getRolesByIds: async () => [],
-    getPosition: async () => null,
-    getAssignerClaims: async () => ({ roles: [], perms: [] }),
+    getRolesByIds: async (ids) =>
+      ids.flatMap((id) => (ROLES[id] ? [{ permissions: ROLES[id] }] : [])),
+    getPosition: async (id) => (CARGOS[id] ? { grants: [...CARGOS[id].grants] } : null),
+    getAssignerClaims: async () => ({ roles: ["Admin"], perms: ["manage:all"] }),
     getExistingClaims: async (uid) => ({ roles: [], ...byUid(uid)?.customClaims }),
     setClaims,
   };
 
+  const guards: ProtectionDeps = {
+    getCargo: async (id) => CARGOS[id] ?? null,
+    getEffectivePerms: (roles, roleIds, overrides) =>
+      resolveMemberPerms(claims, roles, roleIds, overrides),
+  };
+
   const issue: InviteDeps = {
+    ...guards,
     getMember: async () => member,
     getUserByEmail: async (email) => users.get(email) ?? null,
     getUserByUid: async (uid) => byUid(uid),
@@ -58,18 +86,15 @@ function world(roleDocs: LiveBuiltInRoleDoc[] = []) {
       invites.set(tokenHash, { ...invite, status: "pending" });
     },
     now: () => NOW,
-    getPositionGrants: async () => null,
-    getOrdinaryPerms: () => readOrdinaryPerms(claims),
   };
 
   const redeem: RedeemDeps = {
+    ...guards,
     now: () => NOW,
     gate: createRateGate(),
     getInvite: async (hash) => invites.get(hash) ?? null,
     getMember: async () => member,
     getUserByUid: async (uid) => byUid(uid),
-    getPositionGrants: async () => null,
-    getOrdinaryPerms: () => readOrdinaryPerms(claims),
     claimInvite: async () => ({ claimed: true, status: "used" }),
     markInviteFailed: async () => {},
     setPassword: async (uid, password) => {
@@ -77,72 +102,128 @@ function world(roleDocs: LiveBuiltInRoleDoc[] = []) {
     },
   };
 
-  /** What onMemberWritten does after issueInvite writes the uid. */
-  const sync = () => syncMemberClaims(claims, { uid: member.uid as string }, "2026");
+  /** What onMemberWritten does after any member write. */
+  const sync = () =>
+    syncMemberClaims(
+      claims,
+      {
+        uid: member.uid as string,
+        positions: member.positions as Record<string, TermPositions> | undefined,
+        roleIds: member.roleIds as string[] | undefined,
+        permissionOverrides: member.permissionOverrides as
+          { grant: PermissionCode[]; revoke: PermissionCode[] } | undefined,
+      },
+      "2026",
+    );
 
-  return { issue, redeem, sync, byUid, passwords };
+  return { member, issue, redeem, sync, byUid, passwords };
 }
 
-const memberDoc = (permissions: PermissionCode[]): LiveBuiltInRoleDoc => ({
-  builtInKey: "Member",
-  permissions,
-  live: true,
-});
+const redeemWith = (deps: RedeemDeps, token: string, password = PASSWORD) =>
+  redeemInviteFor(deps, { token, password });
 
-describe("a delegate-issued link onboards the person it was issued for", () => {
-  it.each([
-    ["no Member role doc (seed perms)", []],
-    ["the seeded Member role doc", [memberDoc(BUILT_IN_ROLE_PERMS.Member)]],
+// THE RULE: a create:MemberLogin delegate may invite anyone except the CEL and Admins.
+// A new role, cargo grant or permission must never need an edit here.
+describe("a delegate-issued link onboards everyone outside the CEL and Admins", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["a plain member", {}],
+    ["a director with no grants", { positions: seat("director-sin-permisos") }],
+    ["a director whose cargo grants roles", { positions: seat("director-con-permisos") }],
+    ["a commission seat with grants", { positions: seat("comision") }],
+    ["a custom role", { roleIds: ["custom"] }],
     [
-      "a Member role doc the chapter widened",
-      [memberDoc([...BUILT_IN_ROLE_PERMS.Member, "read:Ally"])],
+      "a per-member override",
+      { permissionOverrides: { grant: ["checkIn:Attendance"], revoke: [] } },
     ],
-  ])("first access and later recovery, with %s", async (_label, docs) => {
-    const { issue, redeem, sync, byUid, passwords } = world(docs);
+  ])("first access and later recovery for %s", async (_label, shape) => {
+    const { issue, redeem, sync, passwords } = world(shape);
 
     const first = await issueInvite(issue, "m1", "delegate-uid", false);
     await sync();
-    expect(byUid("u1")?.customClaims?.perms).not.toEqual([]);
-    await expect(
-      redeemInviteFor(redeem, { token: first.token, password: PASSWORD }),
-    ).resolves.toMatchObject({ ok: true });
+    await expect(redeemWith(redeem, first.token)).resolves.toMatchObject({ ok: true });
 
     const second = await issueInvite(issue, "m1", "delegate-uid", false);
-    await expect(
-      redeemInviteFor(redeem, { token: second.token, password: "Fghij2" }),
-    ).resolves.toMatchObject({ ok: true });
+    await expect(redeemWith(redeem, second.token, "Fghij2")).resolves.toMatchObject({ ok: true });
     expect(passwords.get("u1")).toBe("Fghij2");
+  });
+
+  it("recovers a Scanner, whatever the Scanner role holds", async () => {
+    const { issue, redeem, sync, byUid } = world({}, [
+      { builtInKey: "Scanner", permissions: ["checkIn:Attendance", "manage:Lead"], live: true },
+    ]);
+    await issueInvite(issue, "m1", "admin-uid", true);
+    const user = byUid("u1");
+    if (user) user.customClaims = { roles: ["Member", "Scanner"] };
+    await sync();
+
+    const link = await issueInvite(issue, "m1", "delegate-uid", false);
+    await expect(redeemWith(redeem, link.token)).resolves.toMatchObject({ ok: true });
   });
 });
 
-describe("a delegate and a Scanner account", () => {
-  const scannerDoc = (permissions: PermissionCode[]): LiveBuiltInRoleDoc => ({
-    builtInKey: "Scanner",
-    permissions,
-    live: true,
-  });
+const PROTECTED: [string, Record<string, unknown>, string][] = [
+  ["the president", { positions: seat("presidente") }, "executive-committee-requires-admin"],
+  ["a CEL treasurer", { positions: seat("tesorero") }, "executive-committee-requires-admin"],
+  [
+    "a CEL cargo with no grants",
+    { positions: seat("cel-sin-permisos") },
+    "executive-committee-requires-admin",
+  ],
+  [
+    "a CEL cargo from a past term",
+    { positions: seat("tesorero", "2019") },
+    "executive-committee-requires-admin",
+  ],
+  [
+    "an Admin cargo outside the CEL",
+    { positions: seat("admin-fuera-del-cel") },
+    "admin-account-requires-admin",
+  ],
+  ["an Admin custom role", { roleIds: ["superuser"] }, "admin-account-requires-admin"],
+  [
+    "an Admin override",
+    { permissionOverrides: { grant: ["manage:all"], revoke: [] } },
+    "admin-account-requires-admin",
+  ],
+  ["an unreadable cargo", { positions: seat("ghost") }, "cargo-unreadable-requires-admin"],
+];
 
-  async function onboardedScanner(permissions: PermissionCode[]) {
-    const w = world([scannerDoc(permissions)]);
-    await issueInvite(w.issue, "m1", "admin-uid", true);
-    const user = w.byUid("u1");
-    if (user) user.customClaims = { roles: ["Member", "Scanner"] };
-    await w.sync();
-    return w;
-  }
-
-  it("recovers one holding the seeded Scanner perms", async () => {
-    const { issue, redeem } = await onboardedScanner(BUILT_IN_ROLE_PERMS.Scanner);
-    const link = await issueInvite(issue, "m1", "delegate-uid", false);
-    await expect(
-      redeemInviteFor(redeem, { token: link.token, password: PASSWORD }),
-    ).resolves.toMatchObject({ ok: true });
-  });
-
-  it("is refused AT ISSUE once the Scanner role is widened, so no dead link is sent", async () => {
-    const { issue } = await onboardedScanner([...BUILT_IN_ROLE_PERMS.Scanner, "manage:Lead"]);
+describe("the CEL and Admins are invited by Admins only", () => {
+  it.each(PROTECTED)("refuses to ISSUE for %s", async (_label, shape, reason) => {
+    const { issue } = world(shape);
     await expect(issueInvite(issue, "m1", "delegate-uid", false)).rejects.toMatchObject({
-      details: { reason: "privileged-account-requires-admin" },
+      details: { reason },
     });
+  });
+
+  it.each(PROTECTED)("refuses a link already sent once they become %s", async (_label, shape) => {
+    const { member, issue, redeem, sync } = world();
+    const link = await issueInvite(issue, "m1", "delegate-uid", false);
+    Object.assign(member, shape);
+    await sync();
+    await expect(redeemWith(redeem, link.token)).rejects.toMatchObject({
+      details: { reason: "invite-member-now-privileged" },
+    });
+  });
+
+  it.each([
+    ["the Admin role", { roles: ["Member", "Admin"] }],
+    ["manage:all", { roles: ["Member"], perms: ["manage:all"] }],
+    ["unreadable roles", { roles: "Admin" }],
+  ])("refuses an account whose claims carry %s on a clean member doc", async (_label, held) => {
+    const { issue, byUid } = world();
+    await issueInvite(issue, "m1", "admin-uid", true);
+    const user = byUid("u1");
+    if (user) user.customClaims = held;
+    await expect(issueInvite(issue, "m1", "delegate-uid", false)).rejects.toMatchObject({
+      details: { reason: "admin-account-requires-admin" },
+    });
+  });
+
+  it.each(PROTECTED)("lets an Admin invite %s", async (_label, shape) => {
+    const { issue, redeem, sync } = world(shape);
+    const link = await issueInvite(issue, "m1", "admin-uid", true);
+    await sync();
+    await expect(redeemWith(redeem, link.token)).resolves.toMatchObject({ ok: true });
   });
 });

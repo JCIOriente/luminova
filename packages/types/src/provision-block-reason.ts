@@ -20,20 +20,16 @@ export const PROVISION_BLOCK_REASONS = [
   // A non-Admin caller reached adoption or resend: an account already exists for this email,
   // or the member is already linked. Both are Admin-only.
   "reprovision-requires-admin",
-  // A non-Admin caller reached a member carrying direct grants (roleIds / permissionOverrides).
-  "granted-member-requires-admin",
-  // A non-Admin caller reached a member seated on a cargo that confers roles.
-  "power-seat-requires-admin",
   // The member's stored email is not an address the Auth SDK will accept, so the call would
   // fail as an opaque `internal` and that member would stay unprovisionable until someone
   // edits the doc. `firestore.rules` does not shape-validate email on the admin write lane.
   "member-email-malformed",
-  // A non-Admin caller reached a member whose LIVE AUTH ACCOUNT carries claims beyond the
-  // ordinary allowlist. The member-doc checks cannot see this: claims can outlive the doc
-  // state that minted them (an orphaned Admin claim, or claims minted before a cargo was
-  // removed — syncMemberClaims does not recompute on cargo removal until the next member
-  // write).
-  "privileged-account-requires-admin",
+  // A non-Admin caller reached a member who holds, or has held, a CEL cargo.
+  "executive-committee-requires-admin",
+  // A non-Admin caller reached an Admin: by cargo, role, override or live account claims.
+  "admin-account-requires-admin",
+  // A non-Admin caller reached a member with a cargo that cannot be read, so it may be CEL.
+  "cargo-unreadable-requires-admin",
   // The Auth account is disabled. Nothing in beacon disables accounts, so this was a console
   // containment measure; minting a link would report success while the member gets
   // auth/user-disabled at login with no explanation.
