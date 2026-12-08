@@ -408,7 +408,7 @@ The operator has one action — "dale acceso a esta persona" — so there is one
 1. `requireAdminOrPerm(request, "create:MemberLogin")` — unchanged.
 2. All the existing preconditions: member exists, `active === true`, `ADMIN_SDK_EMAIL_SHAPE`, the
    relink guard.
-3. The restructured adoption/recovery guard + the power-seat and `hasDirectGrants` guards (below).
+3. The restructured adoption/recovery guard + the CEL / Admin guard (below).
 4. Create the Auth account if absent; `setClaims`; `linkUid` — unchanged.
 5. Revoke the outstanding invite, mint the new one, project `members/{id}.invite`.
 6. Return `InviteResult`.
@@ -501,20 +501,15 @@ that keeps the D3 table below honest. Every guard in `issueMemberInvite` evaluat
 question at the instant the link is minted — but the token is a bearer credential that stays valid
 for 48 hours. Without a re-check:
 
-> Day 1, a delegate issues a recovery link for M: grant-free, unseated, claims `['Member']`. Every
-> guard passes; this is exactly D3's intent. Day 3, an Admin seats M on Tesorero and `claims-sync`
-> mints the role onto M's uid. Day 4, the delegate — who kept the token — redeems it, sets M's
-> password, and signs in as Tesorero.
+> Day 1, a delegate issues a recovery link for M, who is neither CEL nor Admin. Day 3, an Admin
+> seats M on Tesorero. Day 4, the delegate, who kept the token, redeems it, sets M's password, and
+> signs in as Tesorero.
 
-The same shape works on an initial invite: enrol a member, retain the token, redeem after they are
-promoted. That silently escalates the residual from "any ordinary grant-free member" to "any member
-who becomes privileged within the TTL."
-
-So `redeemInvite` re-runs `hasDirectGrants`, the power-seat cargo read, and `accountIsPrivileged`
-— two pure predicates plus one keyed `positions/{id}` read, all cheap — and refuses with
-`invite-member-now-privileged`, **unless the invite doc records `issuedByAdmin: true`** (an Admin is
-subject to none of these guards at issue, so re-imposing them at redemption would break the Admin's
-own recovery path). `issuedByAdmin` is therefore a required field on the invite document.
+The same shape works on an initial invite. So `redeemInvite` re-runs `inviteProtection`, the one
+decision `issueInvite` asks, and refuses with `invite-member-now-privileged`, **unless the invite doc
+records `issuedByAdmin: true`** (an Admin is not subject to the guard at issue, so re-imposing it at
+redemption would break the Admin's own recovery path). `issuedByAdmin` is therefore a required field
+on the invite document.
 
 **`user.disabled` is checked at both ends.** Nothing in `apps/beacon/src` reads `disabled` today. If
 an account was disabled from the console as a containment measure, the current design would mint a
@@ -733,9 +728,7 @@ Its comment explains both halves. It is replaced by an **exhaustive three-way sw
    single combined guard refuses a delegate here. **A two-branch split would match neither branch
    and fall straight through** to `createUser` → fresh uid → `linkUid` onto the existing member doc
    → invite minted, all by a delegate — an undocumented, untested change from Admin-only to
-   delegate-allowed. The escalation happens to be closed by the power-seat and `hasDirectGrants`
-   guards (a fresh account carries no claims, and `accountIsPrivileged` has no `user` to inspect),
-   but that is luck, not design. Pin it explicitly and test it.
+   delegate-allowed. Pin it explicitly and test it.
 
 **The key claim, and why relaxing (2) does not reopen (1).** The takeover works by making
 `members.email` point at someone else's account — `firestore.rules` never pins `email`, so a
@@ -749,82 +742,47 @@ construction, `user.uid !== linkedUid`, which lands in branch 1 or in the pre-ex
 - *Delegate rewrites the **president's** member doc email to their own address.* `linkedUid` =
   president uid; `getUserByEmail(evil)` → null or the delegate's own uid, neither equal to
   `linkedUid`; relink guard → live president account → `linked-to-different-login`. Refused.
-- *Delegate targets the president with the email untouched.* Recovery branch, but the president is
-  seated on an Admin-granting cargo → power-seat guard. Refused.
-- *Delegate targets a grant-free ordinary member.* Allowed. This is D3's intent.
+- *Delegate targets the president with the email untouched.* Recovery branch, but the president
+  holds a CEL cargo. Refused.
+- *Delegate targets anyone outside the CEL and Admins.* Allowed. This is D3's intent.
 
-**One guard the member-doc checks cannot cover, so it is added.** `hasDirectGrants()` and
-`readCargoIds()` read the **member document**. Recovery targets a **live Auth account**, which can
-carry claims the member doc does not explain — an orphaned Admin claim, or claims minted before a
-cargo was removed (`syncMemberClaims` does not recompute on cargo removal until the next member
-write; see board-seat-delegation operator note 4). So the recovery branch adds
-`accountIsPrivileged(user)`: refuse when `user.customClaims.roles` contains anything beyond
-`Member` / `Scanner`, or when `user.customClaims.perms` holds a perm beyond the ordinary set. New
-tag `privileged-account-requires-admin`.
+### Who a delegate may invite
 
-**The ordinary perm set** (`readOrdinaryPerms`). `syncMemberClaims` mints the `Member` role's perms
-onto every provisioned account, so their presence cannot mean privilege. `Member` is resolved from
-the live role doc, as claims-sync resolves it: it is the baseline of every member account. `Scanner`
-perms count only for an account with that role, and come from the seed snapshot.
+**Everyone except the CEL and Admins**, whatever roles, cargo grants, overrides or claims they hold.
+The takeover risk over those accounts is known and accepted. The guard names who is protected, never
+what an invitee may hold, so a new role or permission cannot start refusing links.
 
-Accepted edges, all but the last fail-closed:
+`inviteProtection` (`apps/beacon/src/invite-protection.ts`) answers it, at issue and at redemption:
 
-- A `Scanner` role doc holding a perm the seed lacks (an edit, or a seed change without a reseed)
-  makes Scanner holders Admin-only.
-- After the `Member` role is narrowed, an account the claims fan-out has not yet re-minted is
-  Admin-only until it is; `recomputeAllClaims` is the backstop.
-- A delegate whose own `Member` perm was revoked by override could regain it by taking over a plain
-  member's account.
-
-**Two constants, not one shared array.** It is tempting to reuse `adoptedClaims()`'s
-`Member`/`Scanner` allowlist, but the two answer different questions: `adoptedClaims` asks *which
-claims survive re-binding an orphaned account*, while `accountIsPrivileged` asks *is this account
-too powerful for a delegate to take over*. They are equal today and need not stay so — `Scanner`
-holds `checkIn:Attendance`, so a delegate impersonating a Scanner can award points. Sharing the
-array means any future widening of the adoption allowlist silently widens who a delegate may
-impersonate, with no test failing. Declare `ADOPTABLE_ROLES` and `NON_PRIVILEGED_ROLES` separately,
-each with a comment explaining why it holds what it holds, and assert their present equality in a
-test rather than encoding it in the type system.
-
-**What `accountIsPrivileged` returns for absent and malformed claims — this decides whether D3 works
-on day one.** Firebase returns `customClaims === undefined` when none are set, and per
-known-not-fixed #9 the entire pre-existing roster predates this feature. Fail-closed on *absent*
-claims would make D3 dead for exactly the membership it is meant to serve. The line:
-
-| `customClaims` | Privileged? | Why |
+| Protected | How it is decided | Refusal at issue |
 |---|---|---|
-| `undefined`, `{}`, `{ roles: [] }` | **no** | absent is a genuine empty — a legacy or brand-new account, ordinary by default |
-| `{ roles: ["Member"] }`, `{ roles: ["Member","Scanner"] }` | no | the allowlist |
-| `{ roles: ["Member","Admin"] }` | yes | a role beyond the allowlist |
-| `{ roles: ["Member"], perms: [<Member role perms>] }` | no | what claims-sync mints for every member |
-| `{ perms: ["update:Showcase"] }` | yes | a perm beyond the ordinary set |
-| `{ perms: [] }`, `{ perms: undefined }` | no | genuine empty |
-| `{ roles: "Admin" }` (string), `{ perms: {} }` (non-array), any other unparseable shape | **yes** | malformed is fail-closed |
+| CEL | any cargo, **any term, past included**, whose `category` is `CEL` | `executive-committee-requires-admin` |
+| Admin | a cargo granting `Admin`; account claims carrying the `Admin` role or `manage:all`; or effective perms (cargos, custom roles, overrides) holding `manage:all` | `admin-account-requires-admin` |
+| Unknown | a cargo that cannot be read, since it may be CEL; unreadable claim shapes count as Admin | `cargo-unreadable-requires-admin` |
 
-Absent ≠ malformed. Every one of these shapes gets a fixture.
+The account's claims are read because the member doc cannot explain all of them: claims can outlive
+the doc state that minted them (`syncMemberClaims` does not recompute on cargo removal until the next
+member write; see board-seat-delegation operator note 4). Absent claims are a genuine empty.
+
+`ADOPTABLE_ROLES` is a separate question: which claims survive re-binding an orphaned account.
 
 ### After this lands, a `create:MemberLogin` delegate…
 
-Every row is evaluated **twice** — once at issue, and again at redemption for the three privilege
-guards (see Q8). A row that reads "no" is therefore a standing property for the life of the token,
-not a snapshot taken when the link was minted.
+The CEL / Admin rows are evaluated **twice**: at issue, and again at redemption (see Q8).
 
 | Target | Delegate may issue a link? | Guard that decides |
 |---|---|---|
-| New, unprovisioned, grant-free, unseated member | **yes** | none fire — the delegation's purpose |
-| Provisioned ordinary member: no cargo, no `roleIds`, no `permissionOverrides.grant`, claims = `[Member]` | **yes (new)** | this is D3 |
-| Member seated on any grant-conferring cargo, **any term** | no | power-seat guard (`readCargoIds` reads every term key) |
-| Member with `roleIds` or `permissionOverrides.grant` | no | `hasDirectGrants()` |
-| The president, or any CEL power cargo | no | power-seat guard |
-| Account holding an Admin claim with a clean member doc | no | `accountIsPrivileged()` (**new**) |
+| Member, director, commission seat, Scanner, custom role or override | **yes** | none fire |
+| Anyone who holds or held a CEL cargo | no | `inviteProtection` |
+| An Admin | no | `inviteProtection` |
+| Member with an unreadable or malformed `cargoId` | no | `inviteProtection` |
 | Member whose doc email ≠ their Auth account's email | no | relink guard → `linked-to-different-login` |
-| Member with no Auth account whose email matches an existing one | no | adoption guard (**unchanged**) |
-| Member whose linked Auth account was deleted out of band | no | self-heal branch — Admin-only (**newly explicit**) |
-| Member who becomes privileged *after* the link is issued | link is refused at redemption | the three guards re-run in `redeemInvite` → `invite-member-now-privileged` |
-| Member whose Auth account is `disabled` | no | `account-disabled-requires-admin` (**new**) |
-| Member with an unreadable / malformed `cargoId` | no | fail-closed: `getPositionGrants` → `null` → refuse |
+| Member with no Auth account whose email matches an existing one | no | adoption guard |
+| Member whose linked Auth account was deleted out of band | no | self-heal branch, Admin-only |
+| Member who joins the CEL or becomes Admin *after* the link is issued | link is refused at redemption | `invite-member-now-privileged` |
+| Member whose Auth account is `disabled` | no | `account-disabled-requires-admin` |
 | Inactive or `Desafiliado` member | no | `active !== true` precondition |
-| Themselves | yes, and it is harmless — they already have their own session |
+| Themselves | yes, and it is harmless: they already have their own session |
 
 ### The client gate must move with it, or D3 is unreachable
 
@@ -835,29 +793,21 @@ disables the button. So without a matching change, beacon would allow recovery a
 never offer it: D3 lands as dead code. The hook's own comment already documents this exact shape
 ("`memberProvisionBlocked` (hasLogin) hides the retry from the delegate who caused it").
 
-**Only the `hasLogin` conjunct moves.** After D3, "already has a login" is the *recovery* branch, not
-a refusal. The power-seat and direct-grants half of `memberProvisionBlocked` stays exactly as it is.
+After D3, "already has a login" is the *recovery* branch, not a refusal. The gate hides the control
+for a CEL or Admin cargo, an unresolvable cargo and a `manage:all` override.
 
-Three conjuncts remain deliberately invisible to the client, handled by `refusalMessage` on the
-server's tagged rejection rather than by hiding the control: the **adoption** branch (the client
-cannot see whether an Auth account exists for an unlinked email), the **self-heal** branch, and
-`accountIsPrivileged` (the client cannot read another user's custom claims). Showing a control that
-sometimes refuses with a clear reason is correct here; hiding it on a guess is what produced the
-#224 regression.
+What the client cannot read stays visible and is handled by `refusalMessage` on the server's tagged
+rejection: the **adoption** branch, the **self-heal** branch, the account's claims, and a custom role
+that makes its holder Admin.
 
-**The parity test must be made non-vacuous.** `invite-guard-parity.test.ts` asserts
-`clientOffersInvite ⟹ beaconGuardsAllow`. When the client offers nothing, that implication is
-**vacuously true** — the designated guard is structurally incapable of catching this very defect. So
-the test additionally asserts that the offered set is **non-empty for the D3 principal** (a
-`create:MemberLogin` delegate against a provisioned, grant-free, unseated member). Without that
-assertion the suite goes green while proving nothing.
+**The parity test (`invite-guard-parity.test.ts`) checks both directions** over the member-doc
+shapes: the client offers a delegate exactly what beacon's member-doc guard allows.
 
 ### The residual, named
 
-**A delegate can take over any ordinary grant-free member's account.** Mint a recovery link, redeem
-it themselves, and be that member — reading the directory, the points ledger, that member's `/me`.
-That is an impersonation primitive over the ordinary membership, it is inherent to D3, and no guard
-in this design closes it.
+**A delegate can take over the account of anyone outside the CEL and Admins.** Mint a recovery link,
+redeem it themselves, and be that member, with whatever permissions they hold. No guard in this
+design closes it.
 
 What this design *does* do is make it **auditable rather than silent**, which is worth building:
 `memberInvites` records `issuedBy` + `issuedAt` + `kind: "recovery"`, and
@@ -892,7 +842,7 @@ export const INVITE_BLOCK_REASONS = [
 ] as const;
 ```
 
-`PROVISION_BLOCK_REASONS` gains `"privileged-account-requires-admin"`.
+`PROVISION_BLOCK_REASONS` carries the three `inviteProtection` refusals.
 
 New zero-dependency `@luminova/types/password-policy` subpath (alongside the existing `./engine`,
 `./permission`, `./role-definition` subpaths) holding the rule predicates, so beacon can enforce
@@ -943,7 +893,7 @@ the same policy the checklist renders.
 
 ## Known, not fixed
 
-1. **A delegate can impersonate any ordinary member** (see "The residual, named"). Inherent to D3.
+1. **A delegate can impersonate anyone outside the CEL and Admins** (see "The residual, named"). Inherent to D3.
    Auditable, not prevented.
 2. **The password crosses beacon in plaintext** (Q1a). TLS-protected, never logged, but it is in
    function memory and in any future request-body capture. Closing this means Q1b and the IAM grant.

@@ -35,7 +35,8 @@ Project the showcase through `syncShowcase`, which decides from the live initiat
 - **The link IS the credential** — holding the token sets that member's password.
 - **Revoke + mint + project is ONE batch** (`commitInviteBatch` in `provision-deps.ts`, the single `InviteDeps.commitInvite` port). Never split the three writes — a partial failure leaves an unrevocable live token.
 - **Guards are an EXHAUSTIVE switch on `(user, linkedUid)`** — adoption and self-heal Admin-only; recovery and initial delegate-allowed. Never collapse to a two-way split.
-- **The privilege guards re-run in `redeemInvite`** (token outlives the decision by up to 48 h); `issuedByAdmin: true` exempts.
+- **A delegate may invite everyone except the CEL and Admins** (owner ruling): `inviteProtection` is the one decision. Never refuse an invitee for any other role, cargo grant or perm.
+- **That guard re-runs in `redeemInvite`** (token outlives the decision by up to 48 h); `issuedByAdmin: true` exempts.
 
 ### `describeInvite` / `redeemInvite` — `onCall`, UNAUTHENTICATED
 
