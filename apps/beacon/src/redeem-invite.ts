@@ -328,7 +328,7 @@ export async function redeemInviteFor(
       tokenHash,
       invite,
       "invite-member-now-privileged",
-      "this member now holds permissions; an administrator must issue the link",
+      "this member is now CEL or an Admin; an administrator must issue the link",
     );
   }
 

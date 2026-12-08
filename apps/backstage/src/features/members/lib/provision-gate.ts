@@ -1,3 +1,4 @@
+import { cargoProtection, overridesGrantAdmin } from "@luminova/auth/invite-rule";
 import type { Member, Position } from "@luminova/types";
 
 /**
@@ -13,13 +14,10 @@ import type { Member, Position } from "@luminova/types";
  */
 type GateCargo = Pick<Position, "grants" | "category">;
 
-function provisionBlockedForNonAdmin(
-  /** Every seated cargo across EVERY term, past included. `undefined` = did not resolve. */
-  seatedCargos: readonly (GateCargo | undefined)[],
-): boolean {
-  return seatedCargos.some(
-    (cargo) => cargo === undefined || cargo.category === "CEL" || cargo.grants.includes("Admin"),
-  );
+/** `seatedCargos`: every cargo across EVERY term, past included. `undefined` = did not
+ *  resolve. */
+function provisionBlockedForNonAdmin(seatedCargos: readonly (GateCargo | undefined)[]): boolean {
+  return cargoProtection(seatedCargos.map((cargo) => cargo ?? null)) !== null;
 }
 
 /** Resolves a cargo id against the catalog. A callback rather than a `Position[]` or a Map so
@@ -46,7 +44,7 @@ export function memberProvisionBlocked(
   // `getAll` query filters on `active`, not `status` — so without the second half the row menu
   // offered "Invitar acceso" for someone the board had removed.
   //
-  // Hidden rather than left to refuse, unlike the three Auth-directory guards above: those
+  // Hidden rather than left to refuse, unlike the beacon-only refusals below: those
   // depend on state no client can read, whereas `status` is right here on the member doc. A
   // control that can NEVER succeed is the render-then-die shape this module exists to prevent,
   // not the "sometimes refuses with a clear reason" case its comment defends.
@@ -64,7 +62,7 @@ export function memberProvisionBlocked(
   // The adoption and self-heal branches, an Admin custom role and the account's claims stay
   // beacon-only: they surface through the tagged refusal rather than by hiding the control.
   return (
-    (member.permissionOverrides?.grant?.includes("manage:all") ?? false) ||
+    overridesGrantAdmin(member.permissionOverrides) ||
     provisionBlockedForNonAdmin(cargoIds.map(cargo))
   );
 }

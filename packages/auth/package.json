@@ -24,6 +24,11 @@
       "import": "./dist/built-in-perms.js",
       "default": "./dist/built-in-perms.js"
     },
+    "./invite-rule": {
+      "types": "./src/invite-rule.ts",
+      "import": "./dist/invite-rule.js",
+      "default": "./dist/invite-rule.js"
+    },
     "./test-helpers": {
       "types": "./src/test-helpers.ts",
       "import": "./dist/test-helpers.js",

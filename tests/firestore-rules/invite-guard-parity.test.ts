@@ -4,7 +4,8 @@ import type { Member, Position } from "@luminova/types";
 // of issue-member-invite.ts for exactly this reason — it imports only ./firestore-util.js and
 // nothing from @luminova/types for value, which is what lets this package load it (same
 // constraint, and the same fix, as assignable-cargo-core.ts).
-import { cargoProtection, readCargoIds, type Cargo } from "../../apps/beacon/src/invite-guards";
+import { cargoProtection, overridesGrantAdmin, type Cargo } from "@luminova/auth/invite-rule";
+import { readCargoIds } from "../../apps/beacon/src/invite-guards";
 import { memberProvisionBlocked } from "../../apps/backstage/src/features/members/lib/provision-gate";
 
 // THE CONTRACT: for every (principal × member shape × cargo) triple, IF backstage offers the
@@ -33,8 +34,9 @@ function beaconGuardsAllow(member: Record<string, unknown>, callerIsAdmin: boole
   // because `member-not-active` is not a delegation refusal — it refuses every caller.
   if (member.active !== true || member.status === "Desafiliado") return false;
   if (callerIsAdmin) return true;
-  const grant = (member.permissionOverrides as { grant?: string[] } | undefined)?.grant;
-  if (grant?.includes("manage:all")) return false;
+  const overrides = member.permissionOverrides as
+    { grant?: string[]; revoke?: string[] } | undefined;
+  if (overridesGrantAdmin(overrides)) return false;
   return cargoProtection(readCargoIds(member).map((id) => CARGOS[id] ?? null)) === null;
 }
 

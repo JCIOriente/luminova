@@ -116,8 +116,8 @@ export function MemberProfilePage() {
   // Member editing is split across two rules lanes; point the caller at the other one
   // instead of leaving "where do I edit this" to depend on whose profile it is.
   const isSelf = isSelfMember(member, uid);
-  // Fails closed while the catalog is still loading: an unresolvable cargo counts as
-  // power-conferring, so a delegate sees the invite appear once positions land rather than
+  // Fails closed while the catalog is still loading: an unresolvable cargo might be
+  // CEL, so a delegate sees the invite appear once positions land rather than
   // seeing it offered and then denied. An Admin is unaffected — the predicate short-circuits.
   const inviteBlocked = memberProvisionBlocked(member, (id) => positionsById.get(id), gate.isAdmin);
 
@@ -148,7 +148,7 @@ export function MemberProfilePage() {
                 invite drawer, deliberately. */}
             {/* Gated on the PERM only. `inviteBlocked` goes to InviteAccess as a prop rather
                 than gating the mount, because a successful invite FLIPS it: beacon writes
-                member.uid, the next refetch makes memberProvisionBlocked true (hasLogin), and
+                member.uid and the refetched doc can change `inviteBlocked`, and
                 unmounting here would destroy the component's own "enviada" / "no se pudo
                 enviar el correo" state mid-flight — deleting, for a delegate, the only notice
                 that the account exists with no password mail sent. */}

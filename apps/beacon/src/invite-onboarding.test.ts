@@ -4,7 +4,8 @@ import { syncMemberClaims, type ClaimsSyncDeps } from "./claims-sync/sync.js";
 import type { LiveBuiltInRoleDoc } from "./claims-sync/resolve-member-perms.js";
 import { issueInvite, type InviteDeps, type ProvisionUser } from "./issue-member-invite.js";
 import { resolveMemberPerms } from "./claims-sync/resolve-member-perms.js";
-import type { Cargo } from "./invite-guards.js";
+import type { Cargo } from "@luminova/auth/invite-rule";
+import type { ProtectionDeps } from "./invite-protection.js";
 import {
   createRateGate,
   redeemInviteFor,
@@ -55,21 +56,16 @@ function world(shape: Record<string, unknown> = {}, roleDocs: LiveBuiltInRoleDoc
       roleDocs.filter((doc) => keys.includes(doc.builtInKey)),
     getRolesByIds: async (ids) =>
       ids.flatMap((id) => (ROLES[id] ? [{ permissions: ROLES[id] }] : [])),
-    getPosition: async (id) => CARGOS[id] ?? null,
+    getPosition: async (id) => (CARGOS[id] ? { grants: [...CARGOS[id].grants] } : null),
     getAssignerClaims: async () => ({ roles: ["Admin"], perms: ["manage:all"] }),
     getExistingClaims: async (uid) => ({ roles: [], ...byUid(uid)?.customClaims }),
     setClaims,
   };
 
-  const guards = {
-    getCargo: async (id: string) => CARGOS[id] ?? null,
-    getEffectivePerms: (
-      ...args: [
-        Parameters<typeof resolveMemberPerms>[1],
-        string[],
-        Parameters<typeof resolveMemberPerms>[3],
-      ]
-    ) => resolveMemberPerms(claims, ...args),
+  const guards: ProtectionDeps = {
+    getCargo: async (id) => CARGOS[id] ?? null,
+    getEffectivePerms: (roles, roleIds, overrides) =>
+      resolveMemberPerms(claims, roles, roleIds, overrides),
   };
 
   const issue: InviteDeps = {

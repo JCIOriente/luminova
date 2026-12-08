@@ -2,7 +2,7 @@ import type { ProvisionBlockReason } from "@luminova/types";
 import { isUnauthenticated, refusalMessage } from "../../../lib/callable-refusal";
 
 // provisionMemberLogin tags every refusal it can be argued with using details.reason, so the
-// UI can name the actual blocker instead of a dead-end generic failure. Three of the five are
+// UI can name the actual blocker instead of a dead-end generic failure. Several are
 // non-Admin refusals a delegate can hit on a member the client cannot fully evaluate
 // (provisionBlockedForNonAdmin sees the member doc, not the Auth directory), and without a
 // message each reads as a transient error the operator retries forever.

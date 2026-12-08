@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cargoProtection, claimsAreAdmin, readCargoIds } from "./invite-guards.js";
+import { claimsAreAdmin, readCargoIds } from "./invite-guards.js";
 
 describe("readCargoIds", () => {
   it("yields nothing for a genuinely unseated member", () => {
@@ -36,29 +36,6 @@ describe("readCargoIds", () => {
     expect(readCargoIds({ positions: { "2026": { cargoId: "a/b" } } })).toEqual([""]);
     expect(readCargoIds({ positions: { "2026": { cargoId: ".." } } })).toEqual([""]);
     expect(readCargoIds({ positions: { "2026": { cargoId: "__x__" } } })).toEqual([""]);
-  });
-});
-
-describe("cargoProtection", () => {
-  const cel = { category: "CEL", grants: [] };
-  const director = { category: "JDL", grants: ["Membership" as const, "Treasury" as const] };
-  const admin = { category: "JDL", grants: ["Admin" as const] };
-
-  it("protects the CEL by category, whatever it grants", () => {
-    expect(cargoProtection([director, cel])).toBe("executive-committee");
-  });
-
-  it("protects an Admin cargo outside the CEL", () => {
-    expect(cargoProtection([admin])).toBe("admin");
-  });
-
-  it("fails closed on a cargo that cannot be read", () => {
-    expect(cargoProtection([director, null])).toBe("cargo-unreadable");
-  });
-
-  it("leaves every other cargo open, however much it grants", () => {
-    expect(cargoProtection([])).toBeNull();
-    expect(cargoProtection([director, { category: "Comision", grants: [] }])).toBeNull();
   });
 });
 

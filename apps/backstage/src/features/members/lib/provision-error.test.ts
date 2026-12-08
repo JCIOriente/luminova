@@ -18,7 +18,7 @@ describe("provisionErrorMessage", () => {
     );
   });
 
-  // The three non-Admin refusals. provisionBlockedForNonAdmin sees the member DOC, not the
+  // Non-Admin refusals. provisionBlockedForNonAdmin sees the member DOC, not the
   // Auth directory, so a delegate still reaches these — and without a message each reads as a
   // transient failure the operator retries forever.
   it("names beacon's adoption refusal (reprovision-requires-admin)", () => {

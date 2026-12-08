@@ -1,6 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { isValidRole, type Role } from "@luminova/auth/roles";
-import type { Cargo } from "./invite-guards.js";
+import type { Cargo } from "@luminova/auth/invite-rule";
 import { isSafeDocId, truncateForLog, type LogSink } from "./firestore-util.js";
 
 /** A cargo's grants alone, for the claims-sync trust gate. */
@@ -9,13 +9,14 @@ export async function readPositionGrants(
   id: unknown,
   logError?: LogSink,
 ): Promise<Role[] | null> {
-  return (await readCargo(db, id, logError))?.grants ?? null;
+  const cargo = await readCargo(db, id, logError);
+  return cargo ? [...cargo.grants] : null;
 }
 
 /** A cargo's category and trusted grants, or null when the id is unusable or the doc is missing.
  *
  *  Two ports need exactly this — the claims-sync trust gate (`getPosition`) and the callable
- *  power-seat guard (`getPositionGrants`) — and they must not drift: both decide whether a
+ *  invite guard (`getCargo`) — and they must not drift: both decide whether a
  *  cargo confers power, one before minting claims and one before creating a login. They
  *  differ only in their wrapper shape, so the read lives here and each adapter wraps it.
  *

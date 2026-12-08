@@ -1,4 +1,3 @@
-import type { Role } from "@luminova/auth/roles";
 import { isSafeDocId } from "./firestore-util.js";
 
 /** The pure half of the invite guard, in a module the RULES-TEST package can import.
@@ -7,8 +6,8 @@ import { isSafeDocId } from "./firestore-util.js";
  *  cannot resolve `@luminova/types` for value, so a parity test can only import a module whose
  *  runtime imports it can follow. TYPE-ONLY across that boundary.
  *
- *  THE RULE: a `create:MemberLogin` delegate may mint a link for anyone except the CEL and
- *  Admins. It names who is protected, never what an invitee may hold, so a new role, cargo
+ *  THE RULE (`@luminova/auth/invite-rule`): a `create:MemberLogin` delegate may mint a link for
+ *  anyone except the CEL and Admins. It names who is protected, never what an invitee may hold, so a new role, cargo
  *  grant or permission cannot start refusing links. Evaluated at issue and again at
  *  redemption, because the token outlives the decision by up to 48 hours. */
 
@@ -51,22 +50,6 @@ export function readCargoIds(member: Record<string, unknown>): string[] {
     ids.push(isSafeDocId(cargoId) ? cargoId : "");
   }
   return [...new Set(ids)];
-}
-
-export interface Cargo {
-  category: string;
-  grants: Role[];
-}
-
-export type Protection = "executive-committee" | "admin" | "cargo-unreadable";
-
-/** What the member's cargos (every term, past included) say about them. `null` entries are
- *  cargos that could not be read: they might be CEL, so they fail closed. */
-export function cargoProtection(cargos: readonly (Cargo | null)[]): Protection | null {
-  if (cargos.some((c) => c?.category === "CEL")) return "executive-committee";
-  if (cargos.some((c) => c?.grants.includes("Admin"))) return "admin";
-  if (cargos.includes(null)) return "cargo-unreadable";
-  return null;
 }
 
 /** Whether a LIVE AUTH ACCOUNT is an Admin's. The member doc cannot answer this alone: claims

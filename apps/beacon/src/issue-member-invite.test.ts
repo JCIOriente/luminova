@@ -279,9 +279,7 @@ describe("issueInvite", () => {
     // The regression a two-branch split would have introduced. The member doc carries a uid
     // but no Auth account resolves (deleted out of band), so it is NEITHER the recovery branch
     // NOR the initial one — and with a two-way split it would fall straight through to
-    // createUser -> fresh uid -> linkUid onto the existing member doc, by a delegate. The
-    // escalation happens to be closed by the power-seat and direct-grant guards, but that is
-    // luck, not design.
+    // createUser -> fresh uid -> linkUid onto the existing member doc, by a delegate.
     const { deps, calls } = fakeDeps({ member: { ...active, uid: "dead-uid" } });
     await expect(issueInvite(deps, "m1", "caller", DELEGATE)).rejects.toMatchObject({
       code: "permission-denied",
