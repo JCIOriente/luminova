@@ -1,42 +1,30 @@
 import type { Member, Position } from "@luminova/types";
 
 /**
- * Client mirror of the refusals `issueInvite` applies to a non-Admin caller — both halves of
- * the power-seat guard. The reasons they throw are the
- * `ProvisionBlockReason` union in `@luminova/types` — named there, not spelled out here, so
- * this comment cannot quietly outlive a rename the way an unchecked prose copy would.
+ * Client mirror of the CEL / Admin guard `issueInvite` applies to a non-Admin caller: a
+ * delegate may invite everyone else. The refusals are tagged with the `ProvisionBlockReason`
+ * union in `@luminova/types`.
  *
- * NOT a security boundary: beacon is, and it re-derives all of this server-side from the
- * stored doc. This exists so the three entry points that offer "invitar / enviar acceso" do
- * not offer it for a member the callable refuses on every click — the render-then-die shape
- * this feature already guards against on the cargo picker. One function, not a predicate
- * re-typed per entry point: the invite drawer had it and the row menu and profile header did
- * not, which is exactly how the two cargo forms drifted before.
+ * NOT a security boundary: beacon is, and it re-derives this server-side. This exists so the
+ * entry points that offer "invitar / enviar acceso" do not offer it for a member the callable
+ * refuses on every click. One function, not a predicate re-typed per entry point.
  *
- * Fails CLOSED in the same direction as beacon: an unresolvable cargo id counts as
- * power-conferring (beacon reads `grants === null` from an unreadable cargo the same way), so
- * a stale `positions` prop hides the affordance rather than promising a 403.
+ * Fails CLOSED like beacon: an unresolvable cargo id might be CEL.
  */
-// Module-local, like assignable-cargo's raw predicates: the two adapters below are the whole
-// public surface, and a caller that re-assembled the input itself is how a mirror drifts from
-// the guard it mirrors.
-function provisionBlockedForNonAdmin(input: {
-  hasDirectGrants: boolean;
-  /** Every seated cargo across EVERY term, resolved against the catalog. `undefined` = the id
-   *  did not resolve. Beacon reads every term too: syncMemberClaims reads the current term at
-   *  trigger time, so a future-term seat mints on the year rollover. */
-  seatedCargos: readonly (Pick<Position, "grants"> | undefined)[];
-}): boolean {
-  return (
-    input.hasDirectGrants ||
-    input.seatedCargos.some((cargo) => cargo === undefined || cargo.grants.length > 0)
+type GateCargo = Pick<Position, "grants" | "category">;
+
+function provisionBlockedForNonAdmin(
+  /** Every seated cargo across EVERY term, past included. `undefined` = did not resolve. */
+  seatedCargos: readonly (GateCargo | undefined)[],
+): boolean {
+  return seatedCargos.some(
+    (cargo) => cargo === undefined || cargo.category === "CEL" || cargo.grants.includes("Admin"),
   );
 }
 
 /** Resolves a cargo id against the catalog. A callback rather than a `Position[]` or a Map so
- *  each caller passes whatever it already holds — the members table has a `positionsById` Map,
- *  the profile page and the invite drawer have arrays — without one of them allocating. */
-export type CargoLookup = (id: string) => Pick<Position, "grants"> | undefined;
+ *  each caller passes whatever it already holds. */
+export type CargoLookup = (id: string) => GateCargo | undefined;
 
 /** `provisionBlockedForNonAdmin` for a stored member doc.
  *
@@ -72,43 +60,25 @@ export function memberProvisionBlocked(
   const cargoIds = Object.values(member.positions ?? {}).flatMap((term) =>
     term.cargoId === undefined || term.cargoId === null ? [] : [term.cargoId],
   );
-  return provisionBlockedForNonAdmin({
-    // NO `hasLogin` CONJUNCT. It used to block every provisioned member, and in
-    // member-row-menu.tsx that is a MOUNT gate — the item does not render at all. After D3,
-    // "already has a login" is the RECOVERY branch, not a refusal, so keeping it would let
-    // beacon allow recovery while the UI never offered it: the feature would ship as dead
-    // code. `invite-guard-parity.test.ts` asserts the offered set is non-empty for exactly
-    // this principal, because the implication it checks is vacuously true otherwise.
-    //
-    // Only this conjunct moved. The power-seat and direct-grants halves are unchanged.
-    //
-    // Three of beacon's refusals stay deliberately invisible here — the adoption branch, the
-    // self-heal branch and accountIsPrivileged — because each depends on Auth-directory state
-    // no client can read. They surface through the tagged refusal and `refusalMessage`, not
-    // by hiding the control: showing something that sometimes refuses with a clear reason is
-    // correct, and hiding it on a guess is what produced the #224 regression.
-    // `grant` only, mirroring beacon's hasDirectGrants: a revoke-only override mints nothing,
-    // so it is not a reason to withhold the invite.
-    hasDirectGrants:
-      (member.roleIds?.length ?? 0) > 0 || (member.permissionOverrides?.grant?.length ?? 0) > 0,
-    seatedCargos: cargoIds.map(cargo),
-  });
+  // NO `hasLogin` CONJUNCT: an existing login is the RECOVERY branch, not a refusal.
+  // The adoption and self-heal branches, an Admin custom role and the account's claims stay
+  // beacon-only: they surface through the tagged refusal rather than by hiding the control.
+  return (
+    (member.permissionOverrides?.grant?.includes("manage:all") ?? false) ||
+    provisionBlockedForNonAdmin(cargoIds.map(cargo))
+  );
 }
 
-/** `provisionBlockedForNonAdmin` for a member about to be CREATED: the create arm forbids
- *  `uid`, `roleIds` and `permissionOverrides` to a non-Admin, so the cargo is the only half
- *  that can be true. */
+/** `provisionBlockedForNonAdmin` for a member about to be CREATED: a non-Admin cannot write
+ *  `uid`, `roleIds` or `permissionOverrides` on create, so only the cargo can matter. */
 export function draftProvisionBlocked(
   cargoId: string | null | undefined,
   cargo: CargoLookup,
   callerIsAdmin: boolean,
 ): boolean {
   if (callerIsAdmin) return false;
-  return provisionBlockedForNonAdmin({
-    hasDirectGrants: false,
-    // Explicitly null/undefined, NOT truthiness — same rule its sibling states 25 lines up.
-    // `memberSchema` keeps "" out of this form today, so the divergence is latent; a mirror
-    // whose two halves disagree about what "no cargo" means is how they drift apart anyway.
-    seatedCargos: cargoId === null || cargoId === undefined ? [] : [cargo(cargoId)],
-  });
+  // Explicitly null/undefined, NOT truthiness: "" is a malformed id, not "no cargo".
+  return provisionBlockedForNonAdmin(
+    cargoId === null || cargoId === undefined ? [] : [cargo(cargoId)],
+  );
 }

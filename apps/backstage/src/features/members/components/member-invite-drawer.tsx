@@ -103,8 +103,7 @@ export function MemberInviteDrawer({
     let refusalMessage: string | null = null;
     let errorDetail: string | null = null;
     let needsReload = false;
-    // beacon refuses a non-Admin provisioning a member seated on a granting cargo (the
-    // power-seat guard). The rules DO let that member be created, so without this check the
+    // beacon refuses a non-Admin provisioning a CEL or Admin cargo holder. The rules DO let that member be created, so without this check the
     // drawer would create them, 403 on the invite, and send the user to a row action that
     // fails the same way on every retry. Decide before writing anything. Same predicate as
     // the row menu and the profile header — see provision-gate.ts.
@@ -178,7 +177,7 @@ export function MemberInviteDrawer({
             <InviteLinkPanel name={done.name} url={done.inviteUrl} expiresAt={done.expiresAt} />
           ) : done.blockedByCargo ? (
             <p role="alert" className="text-ui-md text-error">
-              {`${done.name} fue creado, pero su cargo otorga permisos: solo un administrador puede enviarle el acceso. Pídele a un administrador que complete la invitación.`}
+              {`${done.name} fue creado, pero su cargo es del CEL o de administrador: solo un administrador puede enviarle el acceso. Pídele a un administrador que complete la invitación.`}
             </p>
           ) : (
             <>
@@ -189,7 +188,7 @@ export function MemberInviteDrawer({
                 {done.refusalMessage
                   ? `Aún no tiene acceso a la app. ${done.refusalMessage}`
                   : done.provisionBlocked
-                    ? "Aún no tiene acceso a la app. Su cargo otorga permisos, así que un administrador debe enviarle el acceso."
+                    ? "Aún no tiene acceso a la app. Su cargo es del CEL o de administrador, así que un administrador debe enviarle el acceso."
                     : canProvisionLogin
                       ? done.needsReload
                         ? "Aún no tiene acceso a la app. Recarga la página y luego genera su enlace desde el menú de su fila; si persiste, avisa a un administrador."

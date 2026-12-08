@@ -4,7 +4,7 @@ import type { Member, Position } from "@luminova/types";
 // of issue-member-invite.ts for exactly this reason — it imports only ./firestore-util.js and
 // nothing from @luminova/types for value, which is what lets this package load it (same
 // constraint, and the same fix, as assignable-cargo-core.ts).
-import { hasDirectGrants, readCargoIds } from "../../apps/beacon/src/invite-guards";
+import { cargoProtection, readCargoIds, type Cargo } from "../../apps/beacon/src/invite-guards";
 import { memberProvisionBlocked } from "../../apps/backstage/src/features/members/lib/provision-gate";
 
 // THE CONTRACT: for every (principal × member shape × cargo) triple, IF backstage offers the
@@ -17,7 +17,7 @@ import { memberProvisionBlocked } from "../../apps/backstage/src/features/member
 //   - the ADOPTION branch: the client cannot see whether an Auth account already exists for
 //     an unlinked member's address.
 //   - the SELF-HEAL branch: nor whether a linked account was deleted out of band.
-//   - accountIsPrivileged: nor another user's custom claims.
+//   - claims and custom roles: nor another user's claims, nor whether a role makes them Admin.
 //
 // All three depend on Auth-directory state no client can read, so they are handled by
 // beacon's tagged refusal plus `refusalMessage` rather than by hiding the control. Showing a
@@ -26,34 +26,27 @@ import { memberProvisionBlocked } from "../../apps/backstage/src/features/member
 //
 // No emulator is needed: both halves are pure predicates over a member document.
 
-/** Beacon's non-Admin guard block, as the callable runs it — the two member-doc halves.
- *  `cargoGrants` stands in for deps.getPositionGrants: undefined = unreadable. */
-function beaconGuardsAllow(
-  member: Record<string, unknown>,
-  cargoGrants: (id: string) => readonly string[] | undefined,
-  callerIsAdmin: boolean,
-): boolean {
+/** Beacon's non-Admin guard, as the callable runs it over the member doc. A cargo missing
+ *  from CARGOS stands in for deps.getCargo returning null. */
+function beaconGuardsAllow(member: Record<string, unknown>, callerIsAdmin: boolean): boolean {
   // Mirrors issueInvite's ORDER: membership standing is checked before the Admin branch,
   // because `member-not-active` is not a delegation refusal — it refuses every caller.
   if (member.active !== true || member.status === "Desafiliado") return false;
   if (callerIsAdmin) return true;
-  if (hasDirectGrants(member)) return false;
-  for (const cargoId of readCargoIds(member)) {
-    const grants = cargoGrants(cargoId);
-    // Fail closed exactly as beacon does: `grants === null || grants.length > 0`.
-    if (grants === undefined || grants.length > 0) return false;
-  }
-  return true;
+  const grant = (member.permissionOverrides as { grant?: string[] } | undefined)?.grant;
+  if (grant?.includes("manage:all")) return false;
+  return cargoProtection(readCargoIds(member).map((id) => CARGOS[id] ?? null)) === null;
 }
 
-const CARGOS: Record<string, readonly string[]> = {
-  "grant-free": [],
-  presidente: ["Admin"],
-  tesorero: ["Treasury"],
+const CARGOS: Record<string, Cargo> = {
+  "grant-free": { category: "JDL", grants: [] },
+  "granting-director": { category: "JDL", grants: ["Membership"] },
+  "admin-director": { category: "JDL", grants: ["Admin"] },
+  "grant-free-cel": { category: "CEL", grants: [] },
+  presidente: { category: "CEL", grants: ["Admin"] },
+  tesorero: { category: "CEL", grants: ["Treasury"] },
 };
-const lookupGrants = (id: string) => CARGOS[id];
-const lookupCargo = (id: string): Pick<Position, "grants"> | undefined =>
-  CARGOS[id] === undefined ? undefined : ({ grants: CARGOS[id] } as Pick<Position, "grants">);
+const lookupCargo = (id: string) => CARGOS[id] as Pick<Position, "grants" | "category"> | undefined;
 
 interface Fixture {
   name: string;
@@ -98,6 +91,30 @@ const FIXTURES: Fixture[] = [
   { name: "soft-deleted (active:false)", member: { ...base, active: false } },
   { name: "direct roleIds", member: { ...base, uid: "u1", roleIds: ["r1"] } },
   {
+    name: "granting director",
+    member: {
+      ...base,
+      uid: "u1",
+      positions: { "2026": { cargoId: "granting-director", comisionIds: [] } },
+    },
+  },
+  {
+    name: "Admin cargo outside the CEL",
+    member: { ...base, positions: { "2026": { cargoId: "admin-director", comisionIds: [] } } },
+  },
+  {
+    name: "grant-free CEL cargo",
+    member: { ...base, positions: { "2026": { cargoId: "grant-free-cel", comisionIds: [] } } },
+  },
+  {
+    name: "PAST-term CEL cargo",
+    member: { ...base, positions: { "2019": { cargoId: "tesorero", comisionIds: [] } } },
+  },
+  {
+    name: "manage:all override",
+    member: { ...base, permissionOverrides: { grant: ["manage:all"], revoke: [] } },
+  },
+  {
     name: "permissionOverrides.grant",
     member: { ...base, uid: "u1", permissionOverrides: { grant: ["update:Showcase"], revoke: [] } },
   },
@@ -134,10 +151,19 @@ describe("invite guard parity — the client never offers what beacon refuses", 
           principal.isAdmin,
         );
         if (!offered) return; // the implication is satisfied; nothing to check
-        expect(beaconGuardsAllow(fixture.member, lookupGrants, principal.isAdmin)).toBe(true);
+        expect(beaconGuardsAllow(fixture.member, principal.isAdmin)).toBe(true);
       });
     }
   }
+
+  // The converse, over the same fixtures: what the member doc shows beacon allows, the client
+  // offers. Without it a delegate silently loses the button for people they may invite.
+  it("offers a delegate exactly what beacon allows", () => {
+    for (const f of FIXTURES) {
+      const offered = !memberProvisionBlocked(f.member as unknown as Member, lookupCargo, false);
+      expect([f.name, offered]).toEqual([f.name, beaconGuardsAllow(f.member, false)]);
+    }
+  });
 
   // WITHOUT THIS THE SUITE ABOVE PROVES NOTHING. `clientOffersInvite => beaconGuardsAllow` is
   // VACUOUSLY TRUE whenever the client offers nothing — which is precisely the defect this
@@ -155,9 +181,10 @@ describe("invite guard parity — the client never offers what beacon refuses", 
       (f) => !memberProvisionBlocked(f.member as unknown as Member, lookupCargo, false),
     );
     expect(offered.length).toBeGreaterThan(1);
-    // and it must still EXCLUDE every power-conferring shape
+    // everyone outside the CEL and Admins is in it, whatever they hold
+    expect(offered.map((f) => f.name)).toContain("direct roleIds");
+    expect(offered.map((f) => f.name)).toContain("granting director");
     expect(offered.map((f) => f.name)).not.toContain("provisioned + power cargo");
-    expect(offered.map((f) => f.name)).not.toContain("direct roleIds");
     expect(offered.map((f) => f.name)).not.toContain("unreadable cargo id");
   });
 });

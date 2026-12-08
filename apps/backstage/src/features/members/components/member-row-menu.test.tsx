@@ -33,11 +33,15 @@ const handlers = {
   onUnpublish: noop,
 };
 
-const cargo = (id: string, grants: Position["grants"]): Position => ({
+const cargo = (
+  id: string,
+  grants: Position["grants"],
+  category: Position["category"] = "JDL",
+): Position => ({
   id,
   title: id,
   titleFemale: id,
-  category: "CEL",
+  category,
   grants,
   term: null,
   sigla: null,
@@ -50,7 +54,7 @@ const cargo = (id: string, grants: Position["grants"]): Position => ({
 // beacon's power-seat guard refuses a non-Admin provisioning its holder; `pos-plain` is the
 // grant-free control that proves the gate keys on the grants, not on being seated at all.
 const POSITIONS_BY_ID: ReadonlyMap<string, Position> = new Map([
-  ["pos-power", cargo("pos-power", ["Secretary"])],
+  ["pos-power", cargo("pos-power", ["Secretary"], "CEL")],
   ["pos-plain", cargo("pos-plain", [])],
 ]);
 
@@ -232,10 +236,10 @@ describe("MemberRowMenu", () => {
     expect(screen.queryByText("Invitar acceso")).not.toBeInTheDocument();
   });
 
-  it("BLOCKING: hides it from a delegate for a member carrying direct roleIds", async () => {
+  it("shows it to a delegate for a member carrying direct roleIds", async () => {
     renderMenu(member({ status: "Activo", roleIds: ["custom-role"] }), DELEGATE);
     await openMenu();
-    expect(screen.queryByText("Invitar acceso")).not.toBeInTheDocument();
+    expect(screen.getByText("Invitar acceso")).toBeInTheDocument();
   });
 
   it("BLOCKING: hides it from a delegate while the cargo catalog is still empty (fails closed)", async () => {
@@ -253,7 +257,7 @@ describe("MemberRowMenu", () => {
 
   // BLOCKING: an EMPTY-STRING cargoId is a MALFORMED seat, not an empty one, and the gate used
   // to drop it with a truthiness test — so this member looked unseated, the invite was offered,
-  // and the click 403'd with power-seat-requires-admin naming a cargo that does not exist.
+  // and the click 403'd with cargo-unreadable-requires-admin naming a cargo that does not exist.
   // beacon's readCargoIds pushes "" on purpose ("a malformed shape must never read as 'no
   // cargo' — that is the guard's own bypass") and refuses it at isSafeDocId; the client now
   // lets it fall through to the unresolvable-cargo clause and fails closed the same way.
