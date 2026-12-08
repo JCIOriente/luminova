@@ -757,8 +757,8 @@ what an invitee may hold, so a new role or permission cannot start refusing link
 | Protected | How it is decided | Refusal at issue |
 |---|---|---|
 | CEL | any cargo, **any term, past included**, whose `category` is `CEL` | `executive-committee-requires-admin` |
-| Admin | a cargo granting `Admin`; account claims carrying the `Admin` role or `manage:all`; or effective perms (cargos, custom roles, overrides) holding `manage:all` | `admin-account-requires-admin` |
-| Unknown | a cargo that cannot be read, since it may be CEL; unreadable claim shapes count as Admin | `cargo-unreadable-requires-admin` |
+| Admin | a cargo granting `Admin`; account claims carrying the `Admin` role or `manage:all`; or effective perms (cargos, custom roles, overrides) holding `manage:all`; unreadable claim shapes count as Admin | `admin-account-requires-admin` |
+| Unknown | a cargo that cannot be read or has no known category, since it may be CEL | `cargo-unreadable-requires-admin` |
 
 The account's claims are read because the member doc cannot explain all of them: claims can outlive
 the doc state that minted them (`syncMemberClaims` does not recompute on cargo removal until the next
