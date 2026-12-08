@@ -1,8 +1,6 @@
 import type { Auth } from "firebase-admin/auth";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
-import { readPositionGrants } from "./read-position-grants.js";
-import { firestoreClaimsDeps } from "./claims-sync/firestore-deps.js";
-import { readOrdinaryPerms } from "./ordinary-perms.js";
+import { firestoreProtectionDeps } from "./protection-deps.js";
 import { logError } from "./firestore-util.js";
 import { memberEmailMalformed } from "./provision-errors.js";
 import type { InviteCommit, InviteDeps } from "./issue-member-invite.js";
@@ -62,9 +60,7 @@ export function firestoreInviteDeps(db: Firestore, auth: Auth): InviteDeps {
     },
     now: () => Date.now(),
     commitInvite: (commit) => commitInviteBatch(db, commit),
-    getPositionGrants: (cargoId) => readPositionGrants(db, cargoId, logError),
-    // A fresh instance per call: its role-doc memo must not outlive one decision.
-    getOrdinaryPerms: () => readOrdinaryPerms(firestoreClaimsDeps(db, auth)),
+    ...firestoreProtectionDeps(db, auth),
   };
 }
 

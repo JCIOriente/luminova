@@ -3,17 +3,12 @@ import { getFirestore } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { isValidRole, type Role } from "@luminova/auth/roles";
 import { isSafeDocId } from "./firestore-util.js";
-import {
-  ADOPTABLE_ROLES,
-  accountIsPrivileged,
-  hasDirectGrants,
-  readCargoIds,
-  type OrdinaryPerms,
-} from "./invite-guards.js";
+import { ADOPTABLE_ROLES, type Protection } from "./invite-guards.js";
+import { inviteProtection, type ProtectionDeps } from "./invite-protection.js";
 import { isSafeTokenHash, mintInviteToken } from "./invite-token.js";
 import { hasToMillis, logWarn } from "./firestore-util.js";
 import { INVITE_PURGE_MS, INVITE_TTL_MS } from "@luminova/types/member-invite";
-import type { InviteKind } from "@luminova/types";
+import type { InviteKind, ProvisionBlockReason } from "@luminova/types";
 import { memberEmailMalformed, provisionBlocked } from "./provision-errors.js";
 import { requireAdminOrPerm } from "./callable-auth.js";
 import { guardedOnCall } from "./guarded-on-call.js";
@@ -143,7 +138,7 @@ export interface InviteCommit {
   };
 }
 
-export interface InviteDeps {
+export interface InviteDeps extends ProtectionDeps {
   getMember(memberId: string): Promise<Record<string, unknown> | null>;
   getUserByEmail(email: string): Promise<ProvisionUser | null>;
   /** Null ONLY when the account does not exist — transient Auth errors must
@@ -156,10 +151,6 @@ export interface InviteDeps {
   commitInvite(commit: InviteCommit): Promise<void>;
   /** Injected so expiry is testable without freezing the clock globally. */
   now(): number;
-  /** The cargo's grants, or null if missing. Only consulted to refuse a non-Admin
-   *  provisioning of a POWER-SEATED member — see the power-seat guard. */
-  getPositionGrants(cargoId: string): Promise<Role[] | null>;
-  getOrdinaryPerms(): Promise<OrdinaryPerms>;
 }
 
 /** Claims carried over when adopting an Auth account not currently linked to
@@ -172,6 +163,21 @@ function adoptedClaims(existing: RawClaims | undefined): RawClaims {
   const roles = Array.isArray(existing?.roles) ? existing.roles.filter((r) => allowed.has(r)) : [];
   return { roles };
 }
+
+const PROTECTED_REFUSALS: Readonly<Record<Protection, [ProvisionBlockReason, string]>> = {
+  "executive-committee": [
+    "executive-committee-requires-admin",
+    "this member holds a CEL cargo; only an Admin can issue their link",
+  ],
+  admin: [
+    "admin-account-requires-admin",
+    "this member is an Admin; only an Admin can issue their link",
+  ],
+  "cargo-unreadable": [
+    "cargo-unreadable-requires-admin",
+    "one of this member's cargos cannot be read; only an Admin can issue their link",
+  ],
+};
 
 /** Issue an access link for a member: create the Auth account if they have none, link the
  *  uid, set the base Member claim, revoke any outstanding link, and mint a new single-use
@@ -265,9 +271,7 @@ export async function issueInvite(
   // which is by construction `user.uid !== linkedUid` and lands in the relink guard above.
   //
   // SELF-HEAL stays Admin-only. The member doc carries a uid but no Auth account resolves,
-  // because the account was deleted out of band. The escalation happens to be closed by the
-  // power-seat and hasDirectGrants guards (a fresh account carries no claims), but that is
-  // luck, not design — pinned explicitly, and tested.
+  // because the account was deleted out of band. Pinned explicitly, and tested.
   if (!callerHoldsAdminRole) {
     const isRecovery = linkedUid !== null && user !== null && user.uid === linkedUid;
     const isInitial = linkedUid === null && user === null;
@@ -278,52 +282,14 @@ export async function issueInvite(
         "reprovision-requires-admin",
       );
     }
-    // POWER-SEAT GUARD. The check above asks whether this is a NEW login; it does not ask whose
-    // member doc it is, and "unprovisioned" does not mean "enrolled by this delegate". Any
-    // uid-less member is reachable, including one an Admin already seated on an Admin-granting
-    // cargo — the normal state between being seated and being invited.
-    //
-    // Without this guard that is a clean escalation, and the delegate forges nothing: linkUid()
-    // below fires onMemberWritten, resolveTrustedGrants reads the STORED assignedBy (a genuine
-    // Admin), honors the grants, and mints Admin onto the uid this call just created. The
-    // attacker then reaches that uid through the invite — the returned token IS the credential
-    // now, so there is no longer even a "suppress the link for a delegate" half-measure to fall
-    // back on. The mint has to be refused at the source.
-    //
-    // Both halves of the claims-mint surface are checked, mirroring how syncMemberClaims splits
-    // it: hasDirectGrants() for the roleIds/permissionOverrides -> perms path, and the cargo
-    // read below for the grants -> roles path. Closing only one leaves the other reachable.
-    //
-    // Grant-free, un-granted members stay open: they mint nothing, so enrolling and inviting
-    // them is exactly the flow this delegation exists for.
-    // Direct grants first — no read required, and it is the half a cargo check cannot see.
-    if (hasDirectGrants(member)) {
-      throw provisionBlocked(
-        "permission-denied",
-        "this member has been granted roles or permissions; only an Admin can provision their login",
-        "granted-member-requires-admin",
-      );
-    }
-    for (const cargoId of readCargoIds(member)) {
-      const grants = await deps.getPositionGrants(cargoId);
-      if (grants === null || grants.length > 0) {
-        throw provisionBlocked(
-          "permission-denied",
-          "this member holds a cargo that confers permissions; only an Admin can provision their login",
-          "power-seat-requires-admin",
-        );
-      }
-    }
-    // THE GUARD THE MEMBER-DOC CHECKS CANNOT COVER. Both checks above read the member
-    // DOCUMENT; recovery targets a live Auth ACCOUNT, which can carry claims the document does
-    // not explain — an orphaned Admin claim, or claims minted before a cargo was removed
-    // (syncMemberClaims does not recompute on cargo removal until the next member write).
-    if (user !== null && accountIsPrivileged(user.customClaims, await deps.getOrdinaryPerms())) {
-      throw provisionBlocked(
-        "permission-denied",
-        "this member's account holds elevated claims; only an Admin can issue their link",
-        "privileged-account-requires-admin",
-      );
+    // THE CEL / ADMIN GUARD. The check above asks whether this is a NEW login; it does not ask
+    // whose member doc it is. Without this a delegate could invite a seated president: linkUid()
+    // fires onMemberWritten, which mints their grants onto the uid this call just created, and
+    // the returned token IS the credential. Everyone else is open by design.
+    const protection = await inviteProtection(deps, memberId, member, user?.customClaims);
+    if (protection !== null) {
+      const [reason, message] = PROTECTED_REFUSALS[protection];
+      throw provisionBlocked("permission-denied", message, reason);
     }
   }
   // OUTSIDE the non-Admin block, deliberately: this is not a delegation guard. A disabled
@@ -450,7 +416,7 @@ function pendingInviteHash(
 // privileged part" — it was a client-side sendPasswordResetEmail any signed-in user could
 // call. After it there is no mail at all and THE LINK IS THE WHOLE CREDENTIAL, so a delegate
 // who can issue one for an already-provisioned member can become that member. That residual is
-// deliberate (D3) and contained to grant-free, unseated, unprivileged members by the guards
+// deliberate (D3) and contained to non-CEL, non-Admin members by the guards
 // above, re-checked at redemption. It is auditable, not prevented: the invite records issuedBy
 // and the projection surfaces it to the member themselves.
 // Enforces App Check, unlike the other admin callables — see apps/beacon/CLAUDE.md.

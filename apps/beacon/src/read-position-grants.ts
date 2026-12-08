@@ -1,8 +1,18 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { isValidRole, type Role } from "@luminova/auth/roles";
+import type { Cargo } from "./invite-guards.js";
 import { isSafeDocId, truncateForLog, type LogSink } from "./firestore-util.js";
 
-/** A cargo's trusted grants, or null when the id is unusable or the doc is missing.
+/** A cargo's grants alone, for the claims-sync trust gate. */
+export async function readPositionGrants(
+  db: Firestore,
+  id: unknown,
+  logError?: LogSink,
+): Promise<Role[] | null> {
+  return (await readCargo(db, id, logError))?.grants ?? null;
+}
+
+/** A cargo's category and trusted grants, or null when the id is unusable or the doc is missing.
  *
  *  Two ports need exactly this — the claims-sync trust gate (`getPosition`) and the callable
  *  power-seat guard (`getPositionGrants`) — and they must not drift: both decide whether a
@@ -17,11 +27,11 @@ import { isSafeDocId, truncateForLog, type LogSink } from "./firestore-util.js";
  *  `logError` is injected rather than hard-coded to `console.error` so this shared read has
  *  one sink per port, the same way claims-sync's `deps.logError` does — a later change to
  *  where these lines go should not have to be made twice. */
-export async function readPositionGrants(
+export async function readCargo(
   db: Firestore,
   id: unknown,
   logError?: LogSink,
-): Promise<Role[] | null> {
+): Promise<Cargo | null> {
   // Every `null` below is logged (guardrail #4). Each one is an anomaly no legitimate flow
   // produces — a routine grant-free cargo returns `[]`, not null — and each is invisible
   // downstream: the trust gate mints nothing and the provisioning guard refuses, with no
@@ -57,5 +67,9 @@ export async function readPositionGrants(
     return null;
   }
   const grants = (raw ?? []) as unknown[];
-  return grants.filter((g): g is Role => isValidRole(g));
+  const category = snap.data()?.category;
+  return {
+    category: typeof category === "string" ? category : "",
+    grants: grants.filter((g): g is Role => isValidRole(g)),
+  };
 }
