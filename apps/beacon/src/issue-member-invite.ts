@@ -8,6 +8,7 @@ import {
   accountIsPrivileged,
   hasDirectGrants,
   readCargoIds,
+  type OrdinaryPerms,
 } from "./invite-guards.js";
 import { isSafeTokenHash, mintInviteToken } from "./invite-token.js";
 import { hasToMillis, logWarn } from "./firestore-util.js";
@@ -158,6 +159,7 @@ export interface InviteDeps {
   /** The cargo's grants, or null if missing. Only consulted to refuse a non-Admin
    *  provisioning of a POWER-SEATED member — see the power-seat guard. */
   getPositionGrants(cargoId: string): Promise<Role[] | null>;
+  getOrdinaryPerms(): Promise<OrdinaryPerms>;
 }
 
 /** Claims carried over when adopting an Auth account not currently linked to
@@ -316,7 +318,7 @@ export async function issueInvite(
     // DOCUMENT; recovery targets a live Auth ACCOUNT, which can carry claims the document does
     // not explain — an orphaned Admin claim, or claims minted before a cargo was removed
     // (syncMemberClaims does not recompute on cargo removal until the next member write).
-    if (user !== null && accountIsPrivileged(user.customClaims)) {
+    if (user !== null && accountIsPrivileged(user.customClaims, await deps.getOrdinaryPerms())) {
       throw provisionBlocked(
         "permission-denied",
         "this member's account holds elevated claims; only an Admin can issue their link",

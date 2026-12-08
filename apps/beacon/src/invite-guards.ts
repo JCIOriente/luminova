@@ -95,6 +95,11 @@ export function readCargoIds(member: Record<string, unknown>): string[] {
   return [...new Set(ids)];
 }
 
+/** The perms each non-privileged role may carry. Read through `readOrdinaryPerms`. */
+export type OrdinaryPerms = Readonly<
+  Record<(typeof NON_PRIVILEGED_ROLES)[number], readonly string[]>
+>;
+
 /** Whether a LIVE AUTH ACCOUNT is too powerful for a delegate to take over.
  *
  *  The guard the member-doc checks cannot cover. `hasDirectGrants` and `readCargoIds` read the
@@ -105,8 +110,14 @@ export function readCargoIds(member: Record<string, unknown>): string[] {
  *  ABSENT claims are a genuine empty, NOT a refusal. Firebase returns `customClaims ===
  *  undefined` when none are set, and the entire pre-existing roster predates this feature —
  *  failing closed on absent would make D3 dead for exactly the membership it is meant to
- *  serve. MALFORMED is fail-closed. Absent is not malformed, and the distinction is tested. */
-export function accountIsPrivileged(claims: Record<string, unknown> | undefined): boolean {
+ *  serve. MALFORMED is fail-closed. Absent is not malformed, and the distinction is tested.
+ *
+ *  Perms are judged against `ordinary`, never merely for being present: claims-sync mints the
+ *  Member role's perms onto every provisioned account. */
+export function accountIsPrivileged(
+  claims: Record<string, unknown> | undefined,
+  ordinary: OrdinaryPerms,
+): boolean {
   if (claims === undefined || claims === null) return false;
   if (typeof claims !== "object" || Array.isArray(claims)) return true;
 
@@ -129,7 +140,12 @@ export function accountIsPrivileged(claims: Record<string, unknown> | undefined)
   const perms = (claims as { perms?: unknown }).perms;
   if (perms !== undefined && perms !== null) {
     if (!Array.isArray(perms)) return true;
-    if (perms.length > 0) return true;
+    const held = Array.isArray(roles) ? roles : [];
+    const allowed = new Set<unknown>([
+      ...ordinary.Member,
+      ...(held.includes("Scanner") ? ordinary.Scanner : []),
+    ]);
+    if (perms.some((p) => !allowed.has(p))) return true;
   }
   return false;
 }

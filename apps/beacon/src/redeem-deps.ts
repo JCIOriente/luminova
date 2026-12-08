@@ -1,6 +1,8 @@
 import type { Auth } from "firebase-admin/auth";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { readPositionGrants } from "./read-position-grants.js";
+import { firestoreClaimsDeps } from "./claims-sync/firestore-deps.js";
+import { readOrdinaryPerms } from "./ordinary-perms.js";
 import { hasToMillis, isSafeDocId, logError, logWarn } from "./firestore-util.js";
 import type { InviteDoc, RedeemDeps } from "./redeem-invite.js";
 
@@ -62,6 +64,8 @@ export function firestoreRedeemDeps(db: Firestore, auth: Auth): Omit<RedeemDeps,
         throw err;
       }),
     getPositionGrants: (cargoId) => readPositionGrants(db, cargoId, logError),
+    // A fresh instance per call: its role-doc memo must not outlive one decision.
+    getOrdinaryPerms: () => readOrdinaryPerms(firestoreClaimsDeps(db, auth)),
 
     /** Flip `pending -> used` inside a transaction.
      *

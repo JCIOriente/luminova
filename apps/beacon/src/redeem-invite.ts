@@ -5,7 +5,12 @@ import type { Role } from "@luminova/auth/roles";
 import { passwordPolicyViolations, passwordTooLong } from "@luminova/types/password-policy";
 import { INVITE_RATE_LIMITS } from "@luminova/types/member-invite";
 import type { InviteBlockReason, InviteKind, InviteStatus } from "@luminova/types";
-import { accountIsPrivileged, hasDirectGrants, readCargoIds } from "./invite-guards.js";
+import {
+  accountIsPrivileged,
+  hasDirectGrants,
+  readCargoIds,
+  type OrdinaryPerms,
+} from "./invite-guards.js";
 import { hashInviteToken, isSafeTokenHash } from "./invite-token.js";
 import { inviteBlocked, inviteRateLimited } from "./provision-errors.js";
 import { createRateLimiter, type RateLimiter } from "./rate-limit.js";
@@ -88,6 +93,7 @@ export interface RedeemDeps {
   getMember(memberId: string): Promise<Record<string, unknown> | null>;
   getUserByUid(uid: string): Promise<RedeemUser | null>;
   getPositionGrants(cargoId: string): Promise<Role[] | null>;
+  getOrdinaryPerms(): Promise<OrdinaryPerms>;
   /** Flip `pending -> used` TRANSACTIONALLY. The transaction is also the mutual-exclusion
    *  primitive for two tabs racing: the loser sees a non-pending status.
    *
@@ -261,7 +267,7 @@ async function memberBecamePrivileged(
 ): Promise<boolean> {
   if (invite.issuedByAdmin) return false;
   if (hasDirectGrants(member)) return true;
-  if (accountIsPrivileged(user.customClaims)) return true;
+  if (accountIsPrivileged(user.customClaims, await deps.getOrdinaryPerms())) return true;
   for (const cargoId of readCargoIds(member)) {
     const grants = await deps.getPositionGrants(cargoId);
     // Fail closed: an unreadable cargo counts as power-conferring, exactly as at issue.

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { HttpsError } from "firebase-functions/v2/https";
 import type { Role } from "@luminova/auth/roles";
+import { BUILT_IN_ROLE_PERMS } from "@luminova/types/role-definition";
 import { INVITE_PURGE_MS, INVITE_TTL_MS } from "@luminova/types/member-invite";
 import {
   validateProvisionInput,
@@ -104,6 +105,10 @@ function fakeDeps(opts: {
       if (opts.commitThrows) throw opts.commitThrows;
     },
     getPositionGrants: async (cargoId) => opts.positions?.[cargoId] ?? null,
+    getOrdinaryPerms: async () => ({
+      Member: BUILT_IN_ROLE_PERMS.Member,
+      Scanner: BUILT_IN_ROLE_PERMS.Scanner,
+    }),
   };
   return { deps, calls };
 }
