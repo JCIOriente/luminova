@@ -244,8 +244,8 @@ describe("MemberInviteDrawer", () => {
     expect(screen.queryByLabelText("Enviar acceso a la app")).not.toBeInTheDocument();
   });
 
-  it("does not attempt the invite when the cargo confers permissions and the caller is a delegate", async () => {
-    // beacon's power-seat guard would refuse it, so attempting it would create the member,
+  it("does not attempt the invite when the cargo is CEL and the caller is a delegate", async () => {
+    // beacon's CEL / Admin guard would refuse it, so attempting it would create the member,
     // 403, and point the user at a row action that fails identically forever.
     const onProvision = vi.fn();
     renderWithAbility(

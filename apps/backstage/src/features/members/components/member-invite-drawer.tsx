@@ -103,10 +103,11 @@ export function MemberInviteDrawer({
     let refusalMessage: string | null = null;
     let errorDetail: string | null = null;
     let needsReload = false;
-    // beacon refuses a non-Admin provisioning a CEL or Admin cargo holder. The rules DO let that member be created, so without this check the
-    // drawer would create them, 403 on the invite, and send the user to a row action that
-    // fails the same way on every retry. Decide before writing anything. Same predicate as
-    // the row menu and the profile header — see provision-gate.ts.
+    // beacon refuses a non-Admin provisioning a CEL or Admin cargo holder. The rules DO let
+    // that member be created, so without this check the drawer would create them, 403 on the
+    // invite, and send the user to a row action that fails the same way on every retry. Decide
+    // before writing anything. Same predicate as the row menu and the profile header — see
+    // provision-gate.ts.
     const provisionBlocked = draftProvisionBlocked(
       data.cargoId,
       // NOT `id` — that name is the CREATED MEMBER's doc id, bound above and passed to

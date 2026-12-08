@@ -33,7 +33,8 @@ export async function inviteProtection(
 
   // An Admin by custom role or override who has no claims yet.
   const { roleIds, permissionOverrides } = parseMember(member, { memberId, logError });
-  const roles = cargos.flatMap((c) => c?.grants ?? []);
-  const perms = await deps.getEffectivePerms(["Member", ...roles], roleIds, permissionOverrides);
+  // Deduplicated: these become a Firestore `in` filter, which rejects more than 30 values.
+  const roles = new Set<Role>(["Member", ...cargos.flatMap((c) => c?.grants ?? [])]);
+  const perms = await deps.getEffectivePerms([...roles], roleIds, permissionOverrides);
   return perms.includes("manage:all") ? "admin" : null;
 }

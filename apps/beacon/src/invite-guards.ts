@@ -7,9 +7,9 @@ import { isSafeDocId } from "./firestore-util.js";
  *  runtime imports it can follow. TYPE-ONLY across that boundary.
  *
  *  THE RULE (`@luminova/auth/invite-rule`): a `create:MemberLogin` delegate may mint a link for
- *  anyone except the CEL and Admins. It names who is protected, never what an invitee may hold, so a new role, cargo
- *  grant or permission cannot start refusing links. Evaluated at issue and again at
- *  redemption, because the token outlives the decision by up to 48 hours. */
+ *  anyone except the CEL and Admins. It names who is protected, never what an invitee may
+ *  hold, so a new role, cargo grant or permission cannot start refusing links. Evaluated at
+ *  issue and again at redemption, because the token outlives the decision by up to 48 hours. */
 
 /** Claims carried over when ADOPTING an Auth account not currently linked to the member. An
  *  orphaned account may still hold org roles (even Admin); only these survive, everything else

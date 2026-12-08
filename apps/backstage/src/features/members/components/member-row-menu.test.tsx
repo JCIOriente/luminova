@@ -204,8 +204,8 @@ describe("MemberRowMenu", () => {
   });
 
   it("shows it to a delegate for a member seated on a director cargo", async () => {
-    // The control for the two cases below: being seated is not the blocker, conferring power
-    // is. Without this the cargo clause could be "seated at all" and nothing would notice.
+    // The control for the CEL cases below: being seated is not the blocker. Without this the
+    // cargo clause could be "seated at all" and nothing would notice.
     renderMenu(member({ status: "Activo", ...seated("pos-plain") }), DELEGATE);
     await openMenu();
     expect(screen.getByText("Invitar acceso")).toBeInTheDocument();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claimsAreAdmin, readCargoIds } from "./invite-guards.js";
+import { inviteProtection } from "./invite-protection.js";
 
 describe("readCargoIds", () => {
   it("yields nothing for a genuinely unseated member", () => {
@@ -58,5 +59,25 @@ describe("claimsAreAdmin", () => {
     ["perms as an object", { perms: {} }],
   ])("reads %s as an Admin", (_label, claims) => {
     expect(claimsAreAdmin(claims)).toBe(true);
+  });
+});
+
+describe("inviteProtection", () => {
+  // The roles become a Firestore `in` filter, which rejects more than 30 values.
+  it("asks for each role once, however many cargos grant it", async () => {
+    const asked: string[][] = [];
+    await inviteProtection(
+      {
+        getCargo: async () => ({ category: "JDL", grants: ["Membership"] }),
+        getEffectivePerms: async (roles) => {
+          asked.push(roles);
+          return [];
+        },
+      },
+      "m1",
+      { positions: { "2025": { cargoId: "a" }, "2026": { cargoId: "b" } } },
+      undefined,
+    );
+    expect(asked).toEqual([["Member", "Membership"]]);
   });
 });

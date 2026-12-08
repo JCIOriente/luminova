@@ -56,8 +56,7 @@ describe("memberProvisionBlocked", () => {
   it("D3: OFFERS recovery for a member who already has a login", () => {
     // Inverted deliberately. This conjunct used to block every provisioned member, and in
     // member-row-menu.tsx it is a MOUNT gate — the item does not render at all — so beacon
-    // would allow delegated recovery while the UI never offered it. The power-seat and
-    // direct-grant halves below are unchanged; only this one moved.
+    // would allow delegated recovery while the UI never offered it.
     expect(memberProvisionBlocked(member({ uid: "u1" }), catalog, false)).toBe(false);
   });
 
@@ -65,9 +64,8 @@ describe("memberProvisionBlocked", () => {
     expect(memberProvisionBlocked(member({ uid: "" }), catalog, false)).toBe(false);
   });
 
-  it("BLOCKING: a login does NOT unlock a power-seated member", () => {
-    // The conjunct that moved must not drag the others with it: a provisioned member seated
-    // on a grant-conferring cargo stays Admin-only.
+  it("BLOCKING: a login does NOT unlock a member seated on an Admin cargo", () => {
+    // A provisioned member seated on an Admin-granting cargo stays Admin-only.
     expect(memberProvisionBlocked(member({ uid: "u1", ...seat(POWER) }), catalog, false)).toBe(
       true,
     );
