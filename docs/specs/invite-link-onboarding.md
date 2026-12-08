@@ -764,9 +764,17 @@ tag `privileged-account-requires-admin`.
 
 **The ordinary perm set** (`readOrdinaryPerms`). `syncMemberClaims` mints the `Member` role's perms
 onto every provisioned account, so their presence cannot mean privilege. `Member` is resolved from
-the live role doc, as claims-sync resolves it: every member holds those perms, the delegate
-included. `Scanner` perms count only for an account with that role, and come from the seed snapshot,
-so a widened Scanner role makes its holders Admin-only.
+the live role doc, as claims-sync resolves it: it is the baseline of every member account. `Scanner`
+perms count only for an account with that role, and come from the seed snapshot.
+
+Accepted edges, all but the last fail-closed:
+
+- A `Scanner` role doc holding a perm the seed lacks (an edit, or a seed change without a reseed)
+  makes Scanner holders Admin-only.
+- After the `Member` role is narrowed, an account the claims fan-out has not yet re-minted is
+  Admin-only until it is; `recomputeAllClaims` is the backstop.
+- A delegate whose own `Member` perm was revoked by override could regain it by taking over a plain
+  member's account.
 
 **Two constants, not one shared array.** It is tempting to reuse `adoptedClaims()`'s
 `Member`/`Scanner` allowlist, but the two answer different questions: `adoptedClaims` asks *which

@@ -140,10 +140,9 @@ export function accountIsPrivileged(
   const perms = (claims as { perms?: unknown }).perms;
   if (perms !== undefined && perms !== null) {
     if (!Array.isArray(perms)) return true;
-    const held = Array.isArray(roles) ? roles : [];
     const allowed = new Set<unknown>([
       ...ordinary.Member,
-      ...(held.includes("Scanner") ? ordinary.Scanner : []),
+      ...(Array.isArray(roles) && roles.includes("Scanner") ? ordinary.Scanner : []),
     ]);
     if (perms.some((p) => !allowed.has(p))) return true;
   }

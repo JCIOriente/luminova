@@ -4,9 +4,8 @@ import type { OrdinaryPerms } from "./invite-guards.js";
 
 /** The perms that do NOT make an account privileged to the invite guards.
  *
- *  `Member` is read LIVE, the way claims-sync mints it: every member holds it, the delegate
- *  included, so taking over a plain member gains nothing — and a snapshot would refuse every
- *  redemption once a chapter edits the role.
+ *  `Member` is read LIVE, the way claims-sync mints it: it is the baseline of every member
+ *  account, and a snapshot would refuse every redemption once a chapter widens the role.
  *
  *  `Scanner` stays the seed snapshot: only some accounts hold it, so a widened Scanner role
  *  is power a delegate may lack, and such an account is Admin-only. */

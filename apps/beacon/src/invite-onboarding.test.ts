@@ -19,24 +19,26 @@ const NOW = 1_700_000_000_000;
 const EMAIL = "ana@jci.bo";
 const PASSWORD = "Abcde1";
 
-function world(memberRoleDocs: LiveBuiltInRoleDoc[] = []) {
+function world(roleDocs: LiveBuiltInRoleDoc[] = []) {
   const member: Record<string, unknown> = { name: "Ana", email: EMAIL, active: true };
   const users = new Map<string, ProvisionUser>();
   const invites = new Map<string, InviteDoc>();
   const passwords = new Map<string, string>();
   const byUid = (uid: string) => [...users.values()].find((u) => u.uid === uid) ?? null;
 
+  const setClaims = async (uid: string, next: object) => {
+    const user = byUid(uid);
+    if (user) user.customClaims = { ...next };
+  };
+
   const claims: ClaimsSyncDeps = {
     getRoleDocsByBuiltInKeys: async (keys) =>
-      memberRoleDocs.filter((doc) => keys.includes(doc.builtInKey)),
+      roleDocs.filter((doc) => keys.includes(doc.builtInKey)),
     getRolesByIds: async () => [],
     getPosition: async () => null,
     getAssignerClaims: async () => ({ roles: [], perms: [] }),
     getExistingClaims: async (uid) => ({ roles: [], ...byUid(uid)?.customClaims }),
-    setClaims: async (uid, next) => {
-      const user = byUid(uid);
-      if (user) user.customClaims = { ...next };
-    },
+    setClaims,
   };
 
   const issue: InviteDeps = {
@@ -48,10 +50,7 @@ function world(memberRoleDocs: LiveBuiltInRoleDoc[] = []) {
       users.set(email, user);
       return user;
     },
-    setClaims: async (uid, next) => {
-      const user = byUid(uid);
-      if (user) user.customClaims = { ...next };
-    },
+    setClaims,
     linkUid: async (_memberId, uid) => {
       member.uid = uid;
     },
@@ -113,5 +112,37 @@ describe("a delegate-issued link onboards the person it was issued for", () => {
       redeemInviteFor(redeem, { token: second.token, password: "Fghij2" }),
     ).resolves.toMatchObject({ ok: true });
     expect(passwords.get("u1")).toBe("Fghij2");
+  });
+});
+
+describe("a delegate and a Scanner account", () => {
+  const scannerDoc = (permissions: PermissionCode[]): LiveBuiltInRoleDoc => ({
+    builtInKey: "Scanner",
+    permissions,
+    live: true,
+  });
+
+  async function onboardedScanner(permissions: PermissionCode[]) {
+    const w = world([scannerDoc(permissions)]);
+    await issueInvite(w.issue, "m1", "admin-uid", true);
+    const user = w.byUid("u1");
+    if (user) user.customClaims = { roles: ["Member", "Scanner"] };
+    await w.sync();
+    return w;
+  }
+
+  it("recovers one holding the seeded Scanner perms", async () => {
+    const { issue, redeem } = await onboardedScanner(BUILT_IN_ROLE_PERMS.Scanner);
+    const link = await issueInvite(issue, "m1", "delegate-uid", false);
+    await expect(
+      redeemInviteFor(redeem, { token: link.token, password: PASSWORD }),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("is refused AT ISSUE once the Scanner role is widened, so no dead link is sent", async () => {
+    const { issue } = await onboardedScanner([...BUILT_IN_ROLE_PERMS.Scanner, "manage:Lead"]);
+    await expect(issueInvite(issue, "m1", "delegate-uid", false)).rejects.toMatchObject({
+      details: { reason: "privileged-account-requires-admin" },
+    });
   });
 });
